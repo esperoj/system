@@ -5,8 +5,8 @@
 # Debian workflows do it, so a warm run downloads nothing but the index
 # lists. The image itself stays cached too (the default pull behaviour
 # reuses the agent's local copy) — the cost is that a cached image can sit
-# behind the repo, which the /system/bin/getprop stub and the re-exec
-# below absorb.
+# behind the repo, which the /system/bin/getprop stub and the direct
+# su-commissioning below absorb.
 
 when:
   - event: pull_request
@@ -37,14 +37,21 @@ steps:
       - -c
       - |
         set -e
-        # The step starts as the image's default user, which is root;
-        # /entrypoint.sh drops to the unprivileged `system` user through
-        # `su -i` — a clean environment. Nothing exported here reaches
-        # the commissioning shell, so the commissioning is written to
-        # /tmp/verify.sh and takes the workspace as $1 — the same shape
-        # the GitHub rootless job uses, and immune to the nested quoting
-        # that the old inline `WS="'"${CI_WORKSPACE}"'"` got wrong (it
-        # produced a path with literal single quotes, so cp died).
+        # The step starts as root. The root phase does the three things a
+        # cached termux-docker image cannot be trusted to have done:
+        # prepare the apt cache for uid 1000, answer the getprop the image
+        # lacks (so termux-exec's postinst keeps the direct LD_PRELOAD
+        # variant), and settle that primary library before anything probes
+        # it. Unlike the previous attempt this phase does NOT hand off to
+        # `/entrypoint.sh login -c ...`: `login` runs a preload sanity
+        # probe before it execs the shell, and on a cached image that
+        # probe can fail and clear $LD_PRELOAD; worse, the login shell it
+        # then starts reads the profile chain and, with no tty on the
+        # Crow runner, waits forever after the bootstrap second stage.
+        # GitHub hides this because its runner supplies a pty. So the
+        # commissioning runs directly as the unprivileged `system` user
+        # with the environment already pinned — no login shell, no tty,
+        # nothing to wait on.
         mkdir -p /tmp
         mkdir -p "$CI_WORKSPACE/.cache/apt/partial"
         chown -R 1000:1000 "$CI_WORKSPACE/.cache/apt"
@@ -68,41 +75,22 @@ steps:
           chmod 0755 /system/bin/getprop
         fi
         # The primary $LD_PRELOAD library must be the direct variant
-        # before `login` probes it, but the postinst that would set it
-        # runs only after login (the bootstrap second stage), and in a
-        # cached image it may be stale to begin with. Settle it here;
-        # the postinst re-decides identically once getprop can answer.
+        # before anything loads it. The postinst that would set it runs
+        # only after a login shell, and in a cached image it may be stale
+        # to begin with. Settle it here.
         cp -a "$PREFIX/lib/libtermux-exec-direct-ld-preload.so" \
           "$PREFIX/lib/libtermux-exec-ld-preload.so"
         # Write the commissioning script. Every expansion that must
-        # survive the outer shell is single-quoted here; the login shell
-        # expands the rest. The workspace path is $1, never interpolated.
-        #
-        # The re-exec at the top is the fix for the cached-image failure
-        # `login set no LD_PRELOAD`: login's preload sanity probe loads
-        # the library into a throwaway process *before* it execs the
-        # shell, and the library reads its SDK level from
-        # ANDROID__BUILD_VERSION_SDK (only the postinst asks getprop).
-        # With the variable unset the library chooses the modern path
-        # that routes execs through /system/bin/linker64 — a program
-        # this image cannot run — so the probe fails and login clears
-        # $LD_PRELOAD. A fresh image lines up; a cached one does not.
-        # Exporting $LD_PRELOAD from the login shell is too late (the
-        # hook only loads at process start, so the already-running shell
-        # has no execve hook to rewrite ./bootstrap's #!/bin/sh). So
-        # pin the level the image was built for and re-exec the shell
-        # once with the direct library preloaded: the hook is then live
-        # in the process that execs bootstrap and make.
+        # survive the outer shell is single-quoted here; the unprivileged
+        # shell expands the rest. The workspace path is $1, never
+        # interpolated. The script is plain `sh` run by `su system`; it
+        # sets no re-exec loop because there is no login shell to recover
+        # from.
         printf '%s\n' \
           '#!/bin/sh' \
           'set -eu' \
           'WS="$1"' \
           'PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"' \
-          'export ANDROID__BUILD_VERSION_SDK="${ANDROID__BUILD_VERSION_SDK:-24}"' \
-          'if [ -z "${LD_PRELOAD:-}" ]; then' \
-          '  export LD_PRELOAD="$PREFIX/lib/libtermux-exec-ld-preload.so"' \
-          '  exec "$PREFIX/bin/sh" "$0" "$@"' \
-          'fi' \
           'printf "Dir::Cache::archives \"%s\";\n" "$WS/.cache/apt" > "$WS/.cache/apt/apt.conf"' \
           'export APT_CONFIG="$WS/.cache/apt/apt.conf"' \
           'mkdir -p ~/projects/system' \
@@ -116,4 +104,13 @@ steps:
           'make update' \
           > /tmp/verify.sh
         chmod 0755 /tmp/verify.sh
-        /entrypoint.sh login -c "sh /tmp/verify.sh '$CI_WORKSPACE'"
+        # Run as the unprivileged `system` user with the direct preload
+        # and the SDK level pinned in the environment before the shell
+        # starts. `su` here is not a login shell (`-c`, no `-i`), so
+        # nothing reads the profile chain that would wait on a tty.
+        exec /system/bin/su system -c \
+          "export ANDROID__BUILD_VERSION_SDK=24; \
+           export LD_PRELOAD=$PREFIX/lib/libtermux-exec-ld-preload.so; \
+           export PREFIX=$PREFIX; \
+           export PATH=$PREFIX/bin:$PATH; \
+           sh /tmp/verify.sh '$CI_WORKSPACE'"
