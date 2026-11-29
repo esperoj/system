@@ -252,3 +252,11 @@ jobs:
                 make update
               "
             '
+          # The container wrote its cache contents as uid/gid 1000; the
+          # actions/cache post-step runs tar as the runner user on the
+          # host (a different uid), and archives/partial and archives/lock
+          # are mode 700/600, so tar cannot read them and the save fails
+          # with "Cannot open: Permission denied". Hand the host-side
+          # mount back to the runner user, same as lint and test do for
+          # their sudo-written apt archives.
+          sudo chown -R "$(id -u):$(id -g)" "$PWD/.cache/termux-apt"
