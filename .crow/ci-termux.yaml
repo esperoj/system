@@ -27,6 +27,7 @@ cache:
   - key: 'termux-apt-{{ arch }}-{{ checksum ".crow/ci-termux.yaml" }}'
     restore_keys: ["termux-apt-{{ arch }}-"]
     paths: [".cache/apt"]
+
 steps:
   "Termux (phone profile)":
     image: *termux_image
@@ -38,12 +39,11 @@ steps:
         # The step starts as the image's default user, which is root;
         # /entrypoint.sh drops to the unprivileged `system` user through
         # `su -i` — a clean environment. Nothing exported here reaches
-        # the commissioning shell, so everything it needs is baked into
-        # the login command string below, exactly as CI_WORKSPACE was
-        # the only thing that did before. The jobs root has left:
-        # prepare the apt archive cache, answer the getprop the image
-        # cannot, and settle the termux-exec library — all handed to
-        # uid 1000, the user the commissioning and apt both run as.
+        # the commissioning shell, so the script it runs is written to
+        # /tmp/verify.sh and takes the workspace as $1 — the same shape
+        # the GitHub rootless job uses, and immune to the nested quoting
+        # that the old inline `WS="'"${CI_WORKSPACE}"'"` got wrong (it
+        # produced a path with literal single quotes, so cp died).
         mkdir -p "$CI_WORKSPACE/.cache/apt/partial"
         chown -R 1000:1000 "$CI_WORKSPACE/.cache/apt"
         # termux-docker has no Android property service: its toybox ships
@@ -78,26 +78,27 @@ steps:
         # getprop can answer.
         cp -a "$PREFIX/lib/libtermux-exec-direct-ld-preload.so" \
           "$PREFIX/lib/libtermux-exec-ld-preload.so"
-        /entrypoint.sh login -c '
-          set -e
-          WS="'"${CI_WORKSPACE}"'"
-          # The apt archive cache, pointed into the workspace (Crow only
-          # caches workspace paths) by an apt.conf the unprivileged user
-          # itself writes — the environment this script runs in is the
-          # one that reaches apt.
-          printf "Dir::Cache::archives \"%s\";\n" "$WS/.cache/apt" > "$WS/.cache/apt/apt.conf"
-          export APT_CONFIG="$WS/.cache/apt/apt.conf"
-          test -n "${LD_PRELOAD:-}" || {
-            echo "login set no LD_PRELOAD; is termux-exec missing?" >&2
-            exit 1
-          }
-          mkdir -p ~/projects/system
-          cp -a "$WS/." ~/projects/system/
-          cd ~/projects/system
-          ./bootstrap phone
-          make phone
-          export PATH="$HOME/.local/bin:$PATH"
-          command -v dot vault jq rclone restic age 7z stow
-          dot ls
-          make update
-        '
+        # Write the commissioning script. Every expansion that must
+        # survive the outer shell is single-quoted here; the login shell
+        # expands the rest. The workspace path is $1, never interpolated.
+        printf '%s\n' \
+          'set -eu' \
+          'WS="$1"' \
+          'printf "Dir::Cache::archives \"%s\";\n" "$WS/.cache/apt" > "$WS/.cache/apt/apt.conf"' \
+          'export APT_CONFIG="$WS/.cache/apt/apt.conf"' \
+          'test -n "${LD_PRELOAD:-}" || {' \
+          '  echo "login set no LD_PRELOAD; is termux-exec missing?" >&2' \
+          '  exit 1' \
+          '}' \
+          'mkdir -p ~/projects/system' \
+          'cp -a "$WS/." ~/projects/system/' \
+          'cd ~/projects/system' \
+          './bootstrap phone' \
+          'make phone' \
+          'export PATH="$HOME/.local/bin:$PATH"' \
+          'command -v dot vault jq rclone restic age 7z stow' \
+          'dot ls' \
+          'make update' \
+          > /tmp/verify.sh
+        chmod 0755 /tmp/verify.sh
+        /entrypoint.sh login -c "sh /tmp/verify.sh '$CI_WORKSPACE'"
