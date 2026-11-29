@@ -21,11 +21,13 @@ cache:
   - key: 'termux-apt-{{ arch }}-{{ checksum ".crow/ci-termux.yaml" }}'
     restore_keys: ["termux-apt-{{ arch }}-"]
     paths: [".cache/apt"]
+
 steps:
   "Termux (phone profile)":
     image: *termux_image
-    entrypoint: ["/system/bin/sh"]
-    commands:
+    entrypoint:
+      - /system/bin/sh
+      - -c
       - |
         set -e
         mkdir -p "$CI_WORKSPACE/.cache/apt/partial"
