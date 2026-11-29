@@ -3,9 +3,11 @@ wayback_url = "https://archive.esperoj.eu.org"
 
 [wayback]
 host = "wb.esperoj.eu.org"
+worker_proxy = "https://sjc-proxy.esperoj.workers.dev/?url="
 
 [http]
-proxy_prefix = ""
+
+downloader = "auto"
 
 [http.hosts]
 "web.archive.org" = "wb.esperoj.eu.org"
