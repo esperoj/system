@@ -31,7 +31,8 @@ steps:
   "Termux (phone profile)":
     image: *termux_image
     entrypoint:
-      - /system/bin/sh
+      - /entrypoint.sh
+      - login
       - -c
       - |
         set -e
