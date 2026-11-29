@@ -30,6 +30,7 @@ steps:
       - -c
       - |
         set -e
+        mkdir /tmp
         mkdir -p "$CI_WORKSPACE/.cache/apt/partial"
         printf 'Dir::Cache::archives "%s/.cache/apt";\n' "$CI_WORKSPACE" > /tmp/termux-apt.conf
         export APT_CONFIG="/tmp/termux-apt.conf"
