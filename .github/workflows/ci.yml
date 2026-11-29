@@ -13,22 +13,20 @@ jobs:
     name: Lint (shellcheck + shfmt)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      # Same scheme as before: apt archives land in the workspace under a
-      # key that rolls with the workflow file (which lists the packages),
-      # and the pinned shfmt binary sits under an immutable key. The one
-      # thing that was missing is the chown below — sudo apt-get writes
-      # the .deb files as _apt/root, and the actions/cache post-step runs
-      # as the runner user, so without the chown the save silently fails.
+      - uses: actions/checkout@main
+      # The apt archive lands in the workspace under a key that rolls with
+      # the workflow file. The chown is required: sudo apt-get writes the
+      # .deb files as _apt/root, and the actions/cache post-step runs as
+      # the runner user, so without it the save silently fails.
       - name: Restore the apt archive cache
-        uses: actions/cache@v4
+        uses: actions/cache@main
         with:
           path: .cache/apt
           key: apt-lint-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
           restore-keys: |
             apt-lint-${{ runner.arch }}-
       - name: Restore the shfmt binary cache
-        uses: actions/cache@v4
+        uses: actions/cache@main
         with:
           path: .cache/shfmt
           key: shfmt-v3.8.0-${{ runner.arch }}
@@ -37,9 +35,6 @@ jobs:
           mkdir -p "$PWD/.cache/apt/partial"
           sudo apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
           sudo apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq shellcheck
-          # apt downloads as _apt and writes lock/partial as root; hand
-          # the whole archive back to the runner user so the cache
-          # post-step can read (and therefore save) it.
           sudo chown -R "$(id -u):$(id -g)" "$PWD/.cache/apt"
           # linux_amd64 on purpose: this job runs on the amd64 runner.
           if [ ! -x "$PWD/.cache/shfmt/shfmt" ]; then
@@ -54,18 +49,16 @@ jobs:
     name: Test (bats-core + Emacs ERT)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@main
       - name: Restore the apt archive cache
-        uses: actions/cache@v4
+        uses: actions/cache@main
         with:
           path: .cache/apt
           key: apt-test-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
           restore-keys: |
             apt-test-${{ runner.arch }}-
-      # bats is installed into the workspace once and restored
-      # thereafter, exactly as before.
       - name: Restore the bats installation
-        uses: actions/cache@v4
+        uses: actions/cache@main
         with:
           path: .cache/bats
           key: bats-v1.14.0-${{ runner.arch }}
@@ -74,8 +67,6 @@ jobs:
           mkdir -p "$PWD/.cache/apt/partial"
           sudo apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
           sudo apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq stow emacs-nox
-          # Same fix as in the lint job: _apt/root-owned archives cannot
-          # be read by the runner user, so the cache post-step would fail.
           sudo chown -R "$(id -u):$(id -g)" "$PWD/.cache/apt"
           if [ ! -x "$PWD/.cache/bats/bin/bats" ]; then
             mkdir -p "$PWD/.cache/bats"
@@ -99,7 +90,7 @@ jobs:
     name: Debian image (docker-base profile)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@main
       - name: Build image
         run: docker build -t system:base .
       - name: Smoke test
@@ -121,7 +112,7 @@ jobs:
       # must keep install-sys-pkg away from that sudo; any regression
       # fails the job, because sudo without a terminal refuses outright.
       - name: Restore the apt archive cache
-        uses: actions/cache@v4
+        uses: actions/cache@main
         with:
           path: .cache/apt
           key: apt-rootless-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
@@ -133,12 +124,8 @@ jobs:
           apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
           apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq --no-install-recommends \
             git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron
-          # This step already runs as root inside the container, and the
-          # cache post-step also runs as root in a container job, so the
-          # archive is readable without a chown. Keep it explicit anyway
-          # so the pattern matches the other jobs.
           chown -R "$(id -u):$(id -g)" "$PWD/.cache/apt"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@main
       - name: Commission pubnix profile as an unprivileged user
         run: |
           useradd -m tester
@@ -167,9 +154,9 @@ jobs:
     name: Termux (phone profile)
     runs-on: bp-ubuntu-latest-arm64-2x
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@main
       - name: Restore the Termux apt archive cache
-        uses: actions/cache@v4
+        uses: actions/cache@main
         with:
           path: .cache/termux-apt
           key: termux-apt-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
@@ -202,6 +189,17 @@ jobs:
             -c '
               set -e
               chown -R 1000:1000 /data/data/com.termux/files/usr/var/cache/apt
+              # Termux ships APT::Keep-Downloaded-Packages "false" by
+              # default to save phone storage, so apt deletes the .deb
+              # files after install and the mounted cache directory is
+              # empty by the time the post-job save runs. Re-enable
+              # keeping downloads for CI. The 99zz- prefix sorts after
+              # the stock Termux config so this file wins.
+              mkdir -p "$PREFIX/etc/apt/apt.conf.d"
+              printf "%s\n" \
+                "APT::Keep-Downloaded-Packages \"true\";" \
+                "Dir::Cache::archives \"$PREFIX/var/cache/apt/archives/\";" \
+                > "$PREFIX/etc/apt/apt.conf.d/99zz-ci-keep-debs"
               # termux-docker has no Android property service: its toybox
               # ships no getprop applet, so the wrapper at $PREFIX/bin/getprop
               # execs a /system/bin/getprop that does not exist and every
