@@ -3,6 +3,7 @@
 #+STARTUP: overview
 #+FILETAGS: :system:
 
+[[https://deepwiki.com/esperoj/system][[[https://deepwiki.com/badge.svg][Ask DeepWiki]]]]
 · Goal
 
 One plain-text repository that commissions and maintains the same personal computing environment on every node — for decades, without platform lock-in, vendor fatigue, or maintenance burden. Pragmatic, not ideological.
