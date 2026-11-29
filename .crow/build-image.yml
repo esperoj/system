@@ -1,5 +1,10 @@
+name: Build image
+
 when:
-  - event: [cron, manual]
+  - event: pull_request
+  - event: [push, cron]
+    branch: ${CI_REPO_DEFAULT_BRANCH}
+  - event: manual
 
 labels:
   platform: linux/amd64
@@ -28,24 +33,25 @@ variables:
 steps:
   "Dry-run build":
     image: *build_plugin
-    pull: true
     settings:
       <<: *base_buildx_settings
       build_args: *build_args
       repo: test
       dry_run: true
     when:
-      event: pull_request
-      branch:
-        - ${CI_REPO_DEFAULT_BRANCH}
+      - event: pull_request
+      - event: [push, cron]
+        branch: ${CI_REPO_DEFAULT_BRANCH}
+      - event: manual
+        evaluate: 'push != "true"'
 
   "Publish image":
     image: *build_plugin
-    pull: true
     settings:
       <<: *base_buildx_settings
       logins: *login_setting
       build_args: *build_args
     when:
-      event: [push, cron, manual]
-      branch: ${CI_REPO_DEFAULT_BRANCH}
+      - event: manual
+        evaluate: 'push == "true"'
+
