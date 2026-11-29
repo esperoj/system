@@ -6,7 +6,7 @@ AI_BACKEND="${AI_BACKEND:-aichat}"
 AI_MODEL="${AI_MODEL:-}"
 
 usage() {
-  cat <<'EOF'
+	cat <<'EOF'
 ai — unified wrapper for AI chat CLIs
 
 Usage:
@@ -31,87 +31,117 @@ Examples:
 EOF
 }
 
-die()     { printf 'ai: %s\n' "$*" >&2; exit 2; }
+die() {
+	printf 'ai: %s\n' "$*" >&2
+	exit 2
+}
 require() { command -v "$1" >/dev/null 2>&1 || die "backend '$1' not installed"; }
 
 cmd_backends() {
-  printf 'Backends:\n'
-  printf '  aichat   (default) -> runs `aichat`\n'
-  printf '  gemini             -> runs `gemini`\n'
-  printf '\nCurrent AI_BACKEND=%s\n' "$AI_BACKEND"
-  printf 'Current AI_MODEL=%s\n'   "${AI_MODEL:-(unset)}"
+	printf 'Backends:\n'
+	printf '  aichat (default)\n'
+	printf '  gemini\n'
+	printf '\nCurrent AI_BACKEND=%s\n' "$AI_BACKEND"
+	printf 'Current AI_MODEL=%s\n' "${AI_MODEL:-(unset)}"
 }
 
 # ---- backend adapters -------------------------------------------------
 run_aichat() {
-  local model="$1" have="$2" prompt="$3"
-  require aichat
-  local -a args=()
-  if [[ -n "$model" ]]; then args+=(-m "$model"); fi
-  if [[ "$have" -eq 1 ]]; then
-    exec aichat "${args[@]}" "$prompt"
-  else
-    exec aichat "${args[@]}"
-  fi
+	local model="$1" have="$2" prompt="$3"
+	require aichat
+	local -a args=()
+	if [[ -n "$model" ]]; then args+=(-m "$model"); fi
+	if [[ "$have" -eq 1 ]]; then
+		exec aichat "${args[@]}" "$prompt"
+	else
+		exec aichat "${args[@]}"
+	fi
 }
 
 run_gemini() {
-  local model="$1" have="$2" prompt="$3"
-  require gemini
-  local -a args=()
-  if [[ -n "$model" ]]; then args+=(-m "$model"); fi
-  if [[ "$have" -eq 1 ]]; then
-    exec gemini "${args[@]}" -p "$prompt"
-  else
-    exec gemini "${args[@]}"
-  fi
+	local model="$1" have="$2" prompt="$3"
+	require gemini
+	local -a args=()
+	if [[ -n "$model" ]]; then args+=(-m "$model"); fi
+	if [[ "$have" -eq 1 ]]; then
+		exec gemini "${args[@]}" -p "$prompt"
+	else
+		exec gemini "${args[@]}"
+	fi
 }
 
 # ---- chat command -----------------------------------------------------
 cmd_chat() {
-  local backend="$AI_BACKEND"
-  local model="$AI_MODEL"
-  local prompt="" have=0
+	local backend="$AI_BACKEND"
+	local model="$AI_MODEL"
+	local prompt="" have=0
 
-  while [[ $# -gt 0 ]]; do
-    case "$1" in
-      -p|--prompt)  [[ $# -ge 2 ]] || die "$1 needs a value"
-                    prompt="${prompt:+$prompt }$2"; have=1; shift 2 ;;
-      -m|--model)   [[ $# -ge 2 ]] || die "$1 needs a value"
-                    model="$2"; shift 2 ;;
-      -b|--backend) [[ $# -ge 2 ]] || die "$1 needs a value"
-                    backend="$2"; shift 2 ;;
-      -h|--help)    usage; exit 0 ;;
-      --)           shift; break ;;
-      -*)           die "unknown option: $1" ;;
-      *)            prompt="${prompt:+$prompt }$1"; have=1; shift ;;
-    esac
-  done
-  while [[ $# -gt 0 ]]; do
-    prompt="${prompt:+$prompt }$1"; have=1; shift
-  done
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+		-p | --prompt)
+			[[ $# -ge 2 ]] || die "$1 needs a value"
+			prompt="${prompt:+$prompt }$2"
+			have=1
+			shift 2
+			;;
+		-m | --model)
+			[[ $# -ge 2 ]] || die "$1 needs a value"
+			model="$2"
+			shift 2
+			;;
+		-b | --backend)
+			[[ $# -ge 2 ]] || die "$1 needs a value"
+			backend="$2"
+			shift 2
+			;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		--)
+			shift
+			break
+			;;
+		-*) die "unknown option: $1" ;;
+		*)
+			prompt="${prompt:+$prompt }$1"
+			have=1
+			shift
+			;;
+		esac
+	done
+	while [[ $# -gt 0 ]]; do
+		prompt="${prompt:+$prompt }$1"
+		have=1
+		shift
+	done
 
-  if [[ $have -eq 0 && ! -t 0 ]]; then
-    prompt="$(cat)"; have=1
-  fi
+	if [[ $have -eq 0 && ! -t 0 ]]; then
+		prompt="$(cat)"
+		have=1
+	fi
 
-  case "$backend" in
-    aichat|"") run_aichat "$model" "$have" "$prompt" ;;
-    gemini)    run_gemini  "$model" "$have" "$prompt" ;;
-    *)         die "unknown backend: '$backend' (try 'ai backends')" ;;
-  esac
+	case "$backend" in
+	aichat | "") run_aichat "$model" "$have" "$prompt" ;;
+	gemini) run_gemini "$model" "$have" "$prompt" ;;
+	*) die "unknown backend: '$backend' (try 'ai backends')" ;;
+	esac
 }
 
 # ---- entrypoint -------------------------------------------------------
 main() {
-  if [[ $# -eq 0 ]]; then usage; exit 1; fi
-  local cmd="$1"; shift
-  case "$cmd" in
-    chat)           cmd_chat "$@" ;;
-    backends)       cmd_backends ;;
-    help|-h|--help) usage ;;
-    *)              die "unknown command: '$cmd' (try 'ai help')" ;;
-  esac
+	if [[ $# -eq 0 ]]; then
+		usage
+		exit 1
+	fi
+	local cmd="$1"
+	shift
+	case "$cmd" in
+	chat) cmd_chat "$@" ;;
+	backends) cmd_backends ;;
+	help | -h | --help) usage ;;
+	*) die "unknown command: '$cmd' (try 'ai help')" ;;
+	esac
 }
 
 main "$@"
