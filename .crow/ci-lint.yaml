@@ -1,0 +1,57 @@
+# Lint (shellcheck + shfmt) — ported from .github/workflows/ci.yml (job: lint).
+#
+# Speed: step images are only pulled when missing from the agent (Crow's
+# default pull behaviour reuses the local copy, i.e. cache-first), shellcheck
+# is served from the apt archive cache and shfmt from an immutable binary
+# cache, so a warm run costs one `apt-get update` and no downloads.
+
+when:
+  - event: pull_request
+  - event: push
+    branch: ${CI_REPO_DEFAULT_BRANCH}
+
+variables:
+  # Default runner pools; a workflow pins itself to one via `labels` below.
+  default_runner_amd64: &default_runner_amd64
+    platform: linux/amd64
+  default_runner_arm64: &default_runner_arm64
+    platform: linux/arm64
+
+  debian_image: &debian_image "cr.codefloe.com/docker.io/library/debian:13-slim"
+
+labels: *default_runner_amd64
+
+cache:
+  # apt archive, redirected into the workspace via the
+  # `-o Dir::Cache::archives` flags below (Crow only caches paths relative
+  # to the workspace). The key rolls with this file, so a package edit
+  # rebuilds the archive exactly once; restore_keys keep reusing the .debs
+  # of the previous archive in the meantime.
+  - key: 'apt-{{ arch }}-{{ checksum ".crow/ci-lint.yaml" }}'
+    restore_keys: ["apt-{{ arch }}-"]
+    paths: [".cache/apt"]
+  # Pinned upstream binary; an immutable key means it is downloaded once
+  # and restored from cache forever after.
+  - key: "shfmt-v3.8.0-{{ arch }}"
+    paths: [".cache/shfmt"]
+
+steps:
+  "Lint (shellcheck + shfmt)":
+    image: *debian_image
+    environment:
+      DEBIAN_FRONTEND: noninteractive
+    commands:
+      - export APT_CACHE="$CI_WORKSPACE/.cache/apt"
+      - mkdir -p "$APT_CACHE/partial"
+      - apt-get -o Dir::Cache::archives="$APT_CACHE" update -qq
+      - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends make shellcheck curl ca-certificates
+      # linux_amd64 on purpose: this workflow is pinned to the amd64 runner.
+      - |
+        if [ ! -x "$CI_WORKSPACE/.cache/shfmt/shfmt" ]; then
+          mkdir -p "$CI_WORKSPACE/.cache/shfmt"
+          curl -fsSLo "$CI_WORKSPACE/.cache/shfmt/shfmt" \
+            'https://github.com/mvdan/sh/releases/download/v3.8.0/shfmt_v3.8.0_linux_amd64'
+          chmod 0755 "$CI_WORKSPACE/.cache/shfmt/shfmt"
+        fi
+      - export PATH="$CI_WORKSPACE/.cache/shfmt:$PATH"
+      - make lint

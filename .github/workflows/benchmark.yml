@@ -1,8 +1,12 @@
-
 name: Runner Benchmark (YABS + NWS)
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label (defaults to vars.default_runner)"
+        required: false
+        default: ${{ vars.default_runner }}
 
 concurrency:
   group: benchmark-${{ github.ref }}
@@ -10,18 +14,18 @@ concurrency:
 
 jobs:
   bench:
-    name: Benchmark (${{ matrix.arch }})
-    runs-on: ${{ matrix.runon }}
+    name: Benchmark (${{ matrix.benchmark }})
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 40
 
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runon: bp-ubuntu-latest-x64-2x
-            arch: x64
-          - runon: bp-ubuntu-latest-arm64-2x
-            arch: arm64
+          - benchmark: yabs
+            cmd: 'curl -sL yabs.sh | bash -s -- -i'
+          - benchmark: nws
+            cmd: 'curl -sL nws.sh | bash'
 
     steps:
       - name: Inspect machine
@@ -31,28 +35,19 @@ jobs:
           free -h
           df -h /
 
-      - name: Run YABS
+      - name: Run ${{ matrix.benchmark }}
         run: |
           mkdir -p out
-          LOG="out/yabs-$(date -u +%Y%m%dT%H%M%SZ).txt"
+          LOG="out/${{ matrix.benchmark }}-$(date -u +%Y%m%dT%H%M%SZ).txt"
 
           set -o pipefail
-          curl -sL yabs.sh | bash 2>&1 | tee "$LOG"
-
-      - name: Run NWS
-        run: |
-          mkdir -p out
-          LOG="out/nws-$(date -u +%Y%m%dT%H%M%SZ).txt"
-
-          set -o pipefail
-          curl -sL nws.sh | bash 2>&1 | tee "$LOG"
+          ${{ matrix.cmd }} 2>&1 | tee "$LOG"
 
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@main
         with:
-          name: benchmark-${{ matrix.arch }}
+          name: benchmark-${{ matrix.benchmark }}
           path: out/
           if-no-files-found: warn
           retention-days: 90
-

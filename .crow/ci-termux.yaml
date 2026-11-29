@@ -1,0 +1,69 @@
+# Termux (phone profile) — ported from .github/workflows/ci.yml (job: termux).
+# The GitHub job ran on an arm64 runner; the phone profile targets arm64
+# devices, so this workflow pins the arm64 pool.
+#
+# The privileged dind service requires the repository to be marked "Trusted"
+# (repository settings → Security). If your agents mount /var/run/docker.sock
+# into step containers instead, drop the service below and set
+# DOCKER_HOST=unix:///var/run/docker.sock on the step.
+
+when:
+  - event: pull_request
+  - event: push
+    branch: ${CI_REPO_DEFAULT_BRANCH}
+
+variables:
+  default_runner_amd64: &default_runner_amd64
+    platform: linux/amd64
+  default_runner_arm64: &default_runner_arm64
+    platform: linux/arm64
+
+  docker_cli_image: &docker_cli_image "cr.codefloe.com/docker.io/library/docker:28-cli"
+  docker_dind_image: &docker_dind_image "cr.codefloe.com/docker.io/library/docker:28-dind"
+
+labels: *default_runner_arm64
+
+services:
+  - name: docker
+    image: *docker_dind_image
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    privileged: true
+
+steps:
+  "Termux (phone profile)":
+    image: *docker_cli_image
+    environment:
+      DOCKER_HOST: tcp://docker:2375
+    commands:
+      # dind starts asynchronously: wait for the daemon first.
+      - for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+      - docker info
+      # A device enters Termux through `login`, which exports
+      # LD_PRELOAD=libtermux-exec-ld-preload.so -- the execve() hook
+      # that rewrites #!/bin/sh shebangs to the Termux prefix -- and
+      # then execs the shell. The docker image starts bash without it,
+      # and exporting LD_PRELOAD mid-script is too late: the hook must
+      # be loaded in the process that calls execve, so it has to be in
+      # the environment the shell is started with. Run the whole
+      # commissioning script through `login -c`, exactly as on a phone.
+      # (The termux image goes through the codefloe registry proxy; drop
+      # the cr.codefloe.com/docker.io/ prefix to pull straight from
+      # Docker Hub if you prefer.)
+      - |
+        docker run --rm -v "$CI_WORKSPACE:/src:ro" cr.codefloe.com/docker.io/termux/termux-docker login -c '
+          set -e
+          test -n "${LD_PRELOAD:-}" || {
+            echo "login set no LD_PRELOAD; is termux-exec missing?" >&2
+            exit 1
+          }
+          mkdir -p ~/projects/system
+          cp -a /src/. ~/projects/system/
+          cd ~/projects/system
+          ./bootstrap phone
+          make phone
+          export PATH="$HOME/.local/bin:$PATH"
+          command -v dot vault jq rclone restic age 7z stow
+          dot ls
+          make update
+        '

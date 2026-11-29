@@ -1,0 +1,54 @@
+# Debian image (docker-base profile) — ported from .github/workflows/ci.yml
+# (job: debian-image). Builds the Dockerfile against an ephemeral
+# Docker-in-Docker daemon, then smoke-tests the resulting image.
+#
+# The privileged dind service requires the repository to be marked "Trusted"
+# (repository settings → Security). If your agents mount /var/run/docker.sock
+# into step containers instead, drop the service below and set
+# DOCKER_HOST=unix:///var/run/docker.sock on the step.
+#
+# Container pull caching: the docker CLI and dind images are only pulled when
+# missing from the agent (Crow's default pull behaviour); inside dind the
+# Debian base image is fetched through the cr.codefloe.com registry proxy,
+# matching the REGISTRY_PROXY build arg of the publish workflow.
+
+when:
+  - event: pull_request
+  - event: push
+    branch: ${CI_REPO_DEFAULT_BRANCH}
+
+variables:
+  default_runner_amd64: &default_runner_amd64
+    platform: linux/amd64
+  default_runner_arm64: &default_runner_arm64
+    platform: linux/arm64
+
+  docker_cli_image: &docker_cli_image "cr.codefloe.com/docker.io/library/docker:28-cli"
+  docker_dind_image: &docker_dind_image "cr.codefloe.com/docker.io/library/docker:28-dind"
+
+labels: *default_runner_amd64
+
+services:
+  - name: docker
+    image: *docker_dind_image
+    # Plain TCP keeps the step simple (no certs to hand over); the daemon
+    # is private to this workflow run.
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    privileged: true
+
+steps:
+  "Debian image (docker-base profile)":
+    image: *docker_cli_image
+    environment:
+      DOCKER_HOST: tcp://docker:2375
+    commands:
+      # dind starts asynchronously: wait for the daemon before building.
+      - for i in $(seq 1 30); do docker info >/dev/null 2>&1 && break; sleep 1; done
+      - docker info
+      - docker build --build-arg REGISTRY_PROXY=cr.codefloe.com/ -t system:base .
+      - |
+        docker run --rm system:base bash -lc '
+          command -v dot vault install-sys-pkg fetch-bin install-tool stow
+          dot ls
+        '

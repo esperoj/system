@@ -1,0 +1,63 @@
+# Test (bats-core + Emacs ERT) — ported from .github/workflows/ci.yml (job: test).
+#
+# Speed: apt packages come from the archive cache and the bats installation
+# itself is cached under an immutable version key, so a warm run downloads
+# nothing but the apt index lists.
+
+when:
+  - event: pull_request
+  - event: push
+    branch: ${CI_REPO_DEFAULT_BRANCH}
+
+variables:
+  default_runner_amd64: &default_runner_amd64
+    platform: linux/amd64
+  default_runner_arm64: &default_runner_arm64
+    platform: linux/arm64
+
+  debian_image: &debian_image "cr.codefloe.com/docker.io/library/debian:13-slim"
+
+labels: *default_runner_amd64
+
+cache:
+  - key: 'apt-{{ arch }}-{{ checksum ".crow/ci-test.yaml" }}'
+    restore_keys: ["apt-{{ arch }}-"]
+    paths: [".cache/apt"]
+  # bats is installed into the workspace once and restored thereafter.
+  - key: "bats-v1.14.0-{{ arch }}"
+    paths: [".cache/bats"]
+  # Nothing installs pip packages today; when something does, add the
+  # equivalent entry (and PIP_CACHE_DIR: ${CI_WORKSPACE}/.cache/pip in the
+  # step environment, as with GOMODCACHE in the Crow docs):
+  # - key: 'pip-{{ arch }}-{{ checksum "requirements.txt" }}'
+  #   restore_keys: ["pip-{{ arch }}-"]
+  #   paths: [".cache/pip"]
+
+steps:
+  "Test (bats-core + Emacs ERT)":
+    image: *debian_image
+    environment:
+      DEBIAN_FRONTEND: noninteractive
+    commands:
+      - export APT_CACHE="$CI_WORKSPACE/.cache/apt"
+      - mkdir -p "$APT_CACHE/partial"
+      - apt-get -o Dir::Cache::archives="$APT_CACHE" update -qq
+      # git: the vault and sync suites build sandbox git repositories.
+      - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends make stow emacs-nox git curl ca-certificates
+      - |
+        if [ ! -x "$CI_WORKSPACE/.cache/bats/bin/bats" ]; then
+          mkdir -p "$CI_WORKSPACE/.cache/bats"
+          curl -fsSLo /tmp/bats.tgz https://github.com/bats-core/bats-core/archive/refs/tags/v1.14.0.tar.gz
+          tar -xzf /tmp/bats.tgz -C /tmp
+          bash /tmp/bats-core-1.14.0/install.sh "$CI_WORKSPACE/.cache/bats"
+        fi
+      - export PATH="$CI_WORKSPACE/.cache/bats/bin:$PATH"
+      - make test
+      # A terminal is the one environment CI never has: bats passes
+      # its own stdin through, so a CLI prompt that reads it would
+      # hang a human's `make test` forever while CI stayed green.
+      # Give the suite a pty (script) under a timeout: the sync
+      # suite pins SYNC_INTERACTIVE=0 and must stay immune — a
+      # regression prompts into the pty and the timeout fails the
+      # job instead of a user's terminal.
+      - timeout 600 script -qec "bats --formatter tap tests" /dev/null
