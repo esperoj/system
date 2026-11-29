@@ -1,5 +1,12 @@
 # Termux (phone profile) — runs directly inside the step container without
 # privileged mode or Docker-in-Docker.
+#
+# Speed: the apt archive lands in the workspace cache the same way the
+# Debian workflows do it, so a warm run downloads nothing but the index
+# lists. The image itself stays cached too (the default pull behaviour
+# reuses the agent's local copy) — the cost is that a cached image can sit
+# behind the repo, which the ANDROID__BUILD_VERSION_SDK export below
+# absorbs.
 
 when:
   - event: pull_request
@@ -29,19 +36,42 @@ steps:
       - -c
       - |
         set -e
-        mkdir /tmp
+        # The step starts as the image's default user, which is root;
+        # /entrypoint.sh drops to the unprivileged `system` user through
+        # `su -i` — a clean environment. Nothing exported here reaches
+        # the commissioning shell, so everything it needs is baked into
+        # the login command string below, exactly as CI_WORKSPACE was
+        # the only thing that did before. The one job root has left:
+        # prepare the apt archive cache and hand it to uid 1000, the
+        # user the commissioning and apt both run as.
         mkdir -p "$CI_WORKSPACE/.cache/apt/partial"
-        printf 'Dir::Cache::archives "%s/.cache/apt";\n' "$CI_WORKSPACE" > /tmp/termux-apt.conf
-        export APT_CONFIG="/tmp/termux-apt.conf"
-
+        chown -R 1000:1000 "$CI_WORKSPACE/.cache/apt"
         /entrypoint.sh login -c '
           set -e
+          WS="'"${CI_WORKSPACE}"'"
+          # termux-docker has no getprop (its toybox lacks the applet)
+          # and no Termux app to export the build SDK, so the termux-exec
+          # postinst cannot learn the Android level when dpkg reconfigures
+          # the package. That happens the moment the cached image sits
+          # behind the repo: termux-exec is Essential and feeds termux-tools,
+          # the package this very login comes from, so apt fix-broken
+          # upgrades it mid-commissioning, and termux-exec versions before
+          # 2.5.0 aborted dpkg right there. State the level the way a
+          # device does; without a SELinux context in the container the
+          # direct LD_PRELOAD variant is chosen either way.
+          export ANDROID__BUILD_VERSION_SDK=36
+          # The apt archive cache, pointed into the workspace (Crow only
+          # caches workspace paths) by an apt.conf the unprivileged user
+          # itself writes — the environment this script runs in is the
+          # one that reaches apt.
+          printf "Dir::Cache::archives \"%s\";\n" "$WS/.cache/apt" > "$WS/.cache/apt/apt.conf"
+          export APT_CONFIG="$WS/.cache/apt/apt.conf"
           test -n "${LD_PRELOAD:-}" || {
             echo "login set no LD_PRELOAD; is termux-exec missing?" >&2
             exit 1
           }
           mkdir -p ~/projects/system
-          cp -a "'"${CI_WORKSPACE}"'/." ~/projects/system/
+          cp -a "$WS/." ~/projects/system/
           cd ~/projects/system
           ./bootstrap phone
           make phone
@@ -50,4 +80,3 @@ steps:
           dot ls
           make update
         '
-

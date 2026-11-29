@@ -6,9 +6,10 @@
 # delegates every package concern to install-sys-pkg (the single system
 # package installer) and hands off to GNU make.
 #
-# Privilege is install-sys-pkg's problem, stated once there: root or Termux
-# install directly, a sudo binary is used when present, MACHINE_TYPE=pubnix
-# forces the rootless skip, and a rootless host without make fails here
+# Privilege is install-sys-pkg's problem, stated once there: the machine
+# identity is consulted first — MACHINE_TYPE=pubnix forces the rootless
+# skip, even for root — then root or Termux install directly, and a sudo
+# binary is used when present. A rootless host without make fails here
 # with a clear message instead of a cryptic one.
 #
 # Layering (see README, Commissioning):

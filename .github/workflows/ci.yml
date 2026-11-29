@@ -14,12 +14,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@main
+      # The same scheme the Crow workflows use: the apt archive lands in
+      # the workspace under a key that rolls with the file that lists the
+      # packages (restore-keys bridge the roll with the previous archive),
+      # and the pinned shfmt binary sits under an immutable key, so it is
+      # downloaded once and restored forever after.
+      - name: Restore the apt archive cache
+        uses: actions/cache@main
+        with:
+          path: .cache/apt
+          key: apt-lint-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: |
+            apt-lint-${{ runner.arch }}-
+      - name: Restore the shfmt binary cache
+        uses: actions/cache@main
+        with:
+          path: .cache/shfmt
+          key: shfmt-v3.8.0-${{ runner.arch }}
       - name: Install shellcheck and shfmt
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq shellcheck
-          curl -fsSLo /tmp/shfmt 'https://github.com/mvdan/sh/releases/download/v3.8.0/shfmt_v3.8.0_linux_amd64'
-          sudo install -m0755 /tmp/shfmt /usr/local/bin/shfmt
+          mkdir -p "$PWD/.cache/apt/partial"
+          sudo apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
+          sudo apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq shellcheck
+          # linux_amd64 on purpose: this job runs on the amd64 runner.
+          if [ ! -x "$PWD/.cache/shfmt/shfmt" ]; then
+            mkdir -p "$PWD/.cache/shfmt"
+            curl -fsSLo "$PWD/.cache/shfmt/shfmt" 'https://github.com/mvdan/sh/releases/download/v3.8.0/shfmt_v3.8.0_linux_amd64'
+            chmod 0755 "$PWD/.cache/shfmt/shfmt"
+          fi
+          sudo install -m0755 "$PWD/.cache/shfmt/shfmt" /usr/local/bin/shfmt
       - run: make lint
 
   test:
@@ -27,14 +50,32 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@main
+      - name: Restore the apt archive cache
+        uses: actions/cache@main
+        with:
+          path: .cache/apt
+          key: apt-test-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: |
+            apt-test-${{ runner.arch }}-
+      # bats is installed into the workspace once and restored
+      # thereafter, exactly as the Crow test workflow does.
+      - name: Restore the bats installation
+        uses: actions/cache@main
+        with:
+          path: .cache/bats
+          key: bats-v1.14.0-${{ runner.arch }}
       - name: Install test dependencies
         run: |
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq stow emacs-nox
+          mkdir -p "$PWD/.cache/apt/partial"
+          sudo apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
+          sudo apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq stow emacs-nox
+          if [ ! -x "$PWD/.cache/bats/bin/bats" ]; then
+            mkdir -p "$PWD/.cache/bats"
             curl -fsSLo /tmp/bats.tgz https://github.com/bats-core/bats-core/archive/refs/tags/v1.14.0.tar.gz
             tar -xzf /tmp/bats.tgz -C /tmp
-            bash /tmp/bats-core-1.14.0/install.sh "$HOME/.local"
-            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            bash /tmp/bats-core-1.14.0/install.sh "$PWD/.cache/bats"
+          fi
+          echo "$PWD/.cache/bats/bin" >> "$GITHUB_PATH"
       - run: make test
       # A terminal is the one environment CI never has: bats passes
       # its own stdin through, so a CLI prompt that reads it would
@@ -71,10 +112,18 @@ jobs:
       # user has no root, no sudoers seat, and no terminal. MACHINE_TYPE
       # must keep install-sys-pkg away from that sudo; any regression
       # fails the job, because sudo without a terminal refuses outright.
+      - name: Restore the apt archive cache
+        uses: actions/cache@main
+        with:
+          path: .cache/apt
+          key: apt-rootless-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: |
+            apt-rootless-${{ runner.arch }}-
       - name: Install host-provided tools
         run: |
-          apt-get update -qq
-          apt-get install -y -qq --no-install-recommends \
+          mkdir -p "$PWD/.cache/apt/partial"
+          apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
+          apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq --no-install-recommends \
             git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron
       - uses: actions/checkout@main
       - name: Commission pubnix profile as an unprivileged user
@@ -106,6 +155,13 @@ jobs:
     runs-on: bp-ubuntu-latest-arm64-2x
     steps:
       - uses: actions/checkout@main
+      - name: Restore the Termux apt archive cache
+        uses: actions/cache@main
+        with:
+          path: .cache/termux-apt
+          key: termux-apt-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: |
+            termux-apt-${{ runner.arch }}-
       - name: Commission phone profile in Termux
         run: |
           # A device enters Termux through `login`, which exports
@@ -116,8 +172,26 @@ jobs:
           # be loaded in the process that calls execve, so it has to be in
           # the environment the shell is started with. Run the whole
           # commissioning script through `login -c`, exactly as on a phone.
-          docker run --rm -v "$PWD:/src:ro" termux/termux-docker login -c '
+          #
+          # The apt cache: termux-docker downloads its packages into the
+          # container's $PREFIX/var/cache/apt, so mount the cached
+          # directory over it. The container starts root and drops to uid
+          # 1000 for the commissioning, so hand the directory over first —
+          # through the image itself, the one thing here that starts root.
+          mkdir -p "$PWD/.cache/termux-apt"
+          docker run --rm -v "$PWD/.cache/termux-apt:/mnt" \
+            --entrypoint /system/bin/sh termux/termux-docker \
+            -c 'chown -R 1000:1000 /mnt'
+          docker run --rm -v "$PWD:/src:ro" \
+            -v "$PWD/.cache/termux-apt:/data/data/com.termux/files/usr/var/cache/apt" \
+            termux/termux-docker login -c '
             set -e
+            # The image ships no getprop (its toybox lacks the applet) and
+            # no Termux app to export the build SDK, so state the Android
+            # level the way a device does — the termux-exec postinst needs
+            # it whenever dpkg reconfigures the package and the repo has
+            # moved ahead of the image.
+            export ANDROID__BUILD_VERSION_SDK=36
             test -n "${LD_PRELOAD:-}" || {
               echo "login set no LD_PRELOAD; is termux-exec missing?" >&2
               exit 1

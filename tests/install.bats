@@ -17,6 +17,27 @@ load 'test_helper'
 	esac
 }
 
+@test "install-sys-pkg: the pubnix skip holds under a root shell too" {
+	sandbox
+	mocks
+	# The same contract, pinned on the uid CI runs under: Crow's step
+	# containers start as the image's default user (root for the Debian
+	# images), GitHub's runners as an unprivileged one -- the skip is the
+	# machine's answer, so a root uid must not graduate into apt.
+	printf '#!/bin/sh\n[ "$1" = "-u" ] && echo 0\nexit 0\n' >"$MOCKS/id"
+	chmod +x "$MOCKS/id"
+	run env MACHINE_TYPE=pubnix COMMON_PKGS="alpha beta" LIB_DIR="$LIB_DIR" install-sys-pkg
+	[ "$status" -eq 0 ]
+	case "$output" in
+	*"MACHINE_TYPE=pubnix"*) ;;
+	*) return 1 ;;
+	esac
+	case "$output" in
+	*"alpha beta"*) ;;
+	*) return 1 ;;
+	esac
+}
+
 @test "install-sys-pkg: an empty package set is a silent no-op" {
 	sandbox
 	run env COMMON_PKGS="" DEBIAN_PKGS="" TERMUX_PKGS="" ALPINE_PKGS="" FREEBSD_PKGS="" \

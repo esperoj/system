@@ -165,8 +165,8 @@ Uninstalling a module others build on (~stow~) simply breaks them loudly; uninst
 
 | Situation                  | Behaviour                                                  |
 |----------------------------+------------------------------------------------------------|
+| ~MACHINE_TYPE=pubnix~      | loud skip, exit 0 — the identity, not the uid, decides      |
 | root, or Termux            | install directly                                           |
-| ~MACHINE_TYPE=pubnix~      | loud skip, exit 0 — a ~sudo~ on PATH is deliberately ignored |
 | ~sudo~ on PATH             | prefix the command with ~sudo~                             |
 | neither (rootless host)    | loud skip, exit 0 — fetch fallbacks take over              |
 
@@ -176,7 +176,7 @@ Machine identity is the one variable worth exporting: ~MACHINE_TYPE~ (~pubnix~, 
 
 · Batch (from Make): no arguments. Unions ~COMMON_PKGS~ with the current distro's set, deduplicates, installs.
 · Standalone: ~install-sys-pkg ripgrep tmux fzf~ installs ad hoc.
-· Pubnix: ~MACHINE_TYPE=pubnix~ forces the rootless skip even when the shared host ships a ~sudo~ binary — a password prompt there is a bug, not a question.
+· Pubnix: ~MACHINE_TYPE=pubnix~ forces the rootless skip even when the shared host ships a ~sudo~ binary and even when the shell happens to be root (a CI step container is one) — a password prompt there is a bug, not a question, and the machine's identity, not the caller's uid, decides.
 · Rootless: prints a loud skip naming the packages the host must provide.
 
 ** install-tool (the apt-or-.local gate)
@@ -542,6 +542,8 @@ GitHub Actions (~.github/workflows/ci.yml~) exercises the system on every push t
 | ~termux~        | the full phone profile commissioned inside ~termux/termux-docker~ (with ~termux-exec~ preloaded, as on a device), then a no-op re-run and ~make update~ |
 
 Image publishing to the codefloe registry stays in ~.crow/publish.yaml~ (cron/manual).
+
+Every job that installs packages carries a cache beside it, on both CIs, under the same scheme: the apt archive — Termux's own included — is redirected into the workspace under keys that roll with the file that lists the packages (restore-keys bridge the roll with the previous archive), and the pinned bats and shfmt binaries sit under immutable keys, downloaded once and restored forever after. The termux jobs state ~ANDROID__BUILD_VERSION_SDK~ themselves: the image ships no ~getprop~ applet for termux-exec's postinst to read, and no Termux app to export the level, so dpkg's question is answered before it is asked.
 
 · Code quality contract
 

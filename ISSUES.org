@@ -205,3 +205,47 @@ design to reduce those daily friction of syncing and backup. i currently ran .lo
   variable. Setup and inbox rules: docs/email_notify_setup_guide.org
   and docs/email_inbox_rules_guide.org — Disroot as the worked
   example, Thunderbird and server-side sieve as the filing crew.
+
+* DONE install-sys-pkg's pubnix skip went red on Crow and green on GitHub
+  =not ok 21 install-sys-pkg: pubnix machines skip loudly and exit 0= on
+  Crow, the same commit green on GitHub Actions, and the reason is the
+  uid the suite runs under: Crow's Test step runs inside a Debian image
+  whose default user is root, GitHub's runners run the job as an
+  unprivileged user, and the privilege model consulted =id -u= before
+  =MACHINE_TYPE=pubnix= — the root container fell into the
+  direct-install branch and apt died on the suite's fake =alpha beta=
+  packages instead of taking the loud skip. The machine's identity now
+  decides before the uid: =MACHINE_TYPE=pubnix= takes the rootless skip
+  even under a root shell, exactly as it always did past a =sudo=
+  binary, and a regression test mocks =id -u= to 0 so a root CI
+  container can never graduate into apt by accident. The rest of the
+  suite proved uid-independent by the same mock — only test 21 was red
+  under it, and nothing else moved.
+
+* DONE The termux job failed on Crow inside termux-exec's postinst
+  ="termux-exec.postinst: Failed to get android_build_version_sdk value
+  from 'getprop': ''"= on Crow, green on GitHub: GitHub pulls a fresh
+  =termux/termux-docker= every run, Crow deliberately reuses the
+  agent's locally cached image, and once the repo's packages move ahead
+  of that image, apt fix-broken reconfigures =termux-exec= (Essential,
+  and a dependency of the =termux-tools= that provides the very =login=
+  the commissioning runs through) inside an image that cannot answer
+  the postinst's question — its toybox ships no =getprop= applet and
+  there is no Termux app to export the build SDK; =termux-exec= versions
+  before 2.5.0 abort dpkg right there. The commissioning script now
+  states =ANDROID__BUILD_VERSION_SDK= the way a device does (with no
+  SELinux context in the container, the direct =$LD_PRELOAD= variant is
+  what gets set up either way), and its apt archive cache works at
+  last: =/entrypoint.sh= drops root to the =system= user through
+  =su -i= — a clean environment — so the wrapper's =APT_CONFIG= never
+  reached apt and the termux-apt cache entry was saving an empty
+  directory; the root wrapper now creates the cache directory and
+  hands it to uid 1000, and the login script writes its own apt.conf
+  into it. No privileged mode, no Docker-in-Docker, no kaniko — the
+  step container stays the only thing running. GitHub's ci.yml gained
+  the same caches the =.crow/= workflows already use — apt archives
+  under keys that roll with the file that lists the packages,
+  restore-keys bridging a roll, immutable keys for the pinned bats and
+  shfmt binaries — and its termux job mounts a termux-apt directory
+  over the container's apt cache, chowned through the image itself,
+  the one thing there that starts root.

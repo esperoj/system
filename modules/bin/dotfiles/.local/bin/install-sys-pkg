@@ -6,11 +6,15 @@
 #   Standalone: install-sys-pkg ripgrep tmux fzf installs ad hoc.
 #
 # Privilege model — stated once, used everywhere:
+#   MACHINE_TYPE=pubnix -> rootless shared node: loud skip, exit 0. The
+#                          identity decides, not the uid -- even a root
+#                          shell (a CI step container starts as one) must
+#                          not push host packages onto a node that declared
+#                          itself pubnix -- and a sudo binary on PATH is
+#                          ignored too: it belongs to the host's admins,
+#                          and using it would only ask for a password the
+#                          node must not be given
 #   root or Termux     -> install directly
-#   MACHINE_TYPE=pubnix -> rootless shared node: loud skip even though a
-#                          sudo binary sits on PATH (it belongs to the
-#                          host's admins; using it would only ask for a
-#                          password the node must not be given)
 #   sudo on PATH       -> prefix the command
 #   otherwise          -> rootless host: loud skip, exit 0, so module-level
 #                          user-local fallbacks (install-tool/fetch-bin) run
@@ -45,13 +49,13 @@ PKGS=$(printf '%s\n' $PKGS | sort -u | tr '\n' ' ' | sed 's/^ //;s/ $//')
 
 echo ":: Installing system packages for [$DISTRO]: $PKGS"
 
-if [ "$(id -u)" -eq 0 ] || [ "$DISTRO" = "termux" ]; then
-	SUDO=""
-elif [ "$MACHINE_TYPE" = "pubnix" ]; then
+if [ "$MACHINE_TYPE" = "pubnix" ]; then
 	echo "install-sys-pkg: MACHINE_TYPE=pubnix; skipping system packages (rootless shared node)." >&2
 	echo "install-sys-pkg: the host is expected to provide: $PKGS" >&2
 	echo "install-sys-pkg: user-local fallbacks will be fetched where modules define them." >&2
 	exit 0
+elif [ "$(id -u)" -eq 0 ] || [ "$DISTRO" = "termux" ]; then
+	SUDO=""
 elif command -v sudo >/dev/null 2>&1; then
 	SUDO="sudo"
 else
