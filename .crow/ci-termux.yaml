@@ -44,6 +44,7 @@ steps:
         # the GitHub rootless job uses, and immune to the nested quoting
         # that the old inline `WS="'"${CI_WORKSPACE}"'"` got wrong (it
         # produced a path with literal single quotes, so cp died).
+        mkdir /tmp
         mkdir -p "$CI_WORKSPACE/.cache/apt/partial"
         chown -R 1000:1000 "$CI_WORKSPACE/.cache/apt"
         # termux-docker has no Android property service: its toybox ships
