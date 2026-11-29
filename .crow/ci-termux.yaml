@@ -21,13 +21,11 @@ cache:
   - key: 'termux-apt-{{ arch }}-{{ checksum ".crow/ci-termux.yaml" }}'
     restore_keys: ["termux-apt-{{ arch }}-"]
     paths: [".cache/apt"]
-
 steps:
   "Termux (phone profile)":
     image: *termux_image
-    entrypoint:
-      - /system/bin/sh
-      - -c
+    entrypoint: ["/entrypoint.sh"]
+    commands:
       - |
         set -e
         mkdir /tmp
