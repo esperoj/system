@@ -5,7 +5,8 @@
 # Debian workflows do it, so a warm run downloads nothing but the index
 # lists. The image itself stays cached too (the default pull behaviour
 # reuses the agent's local copy) — the cost is that a cached image can sit
-# behind the repo, which the /system/bin/getprop stub below absorbs.
+# behind the repo, which the /system/bin/getprop stub and the re-exec
+# below absorb.
 
 when:
   - event: pull_request
@@ -39,12 +40,12 @@ steps:
         # The step starts as the image's default user, which is root;
         # /entrypoint.sh drops to the unprivileged `system` user through
         # `su -i` — a clean environment. Nothing exported here reaches
-        # the commissioning shell, so the script it runs is written to
+        # the commissioning shell, so the commissioning is written to
         # /tmp/verify.sh and takes the workspace as $1 — the same shape
         # the GitHub rootless job uses, and immune to the nested quoting
         # that the old inline `WS="'"${CI_WORKSPACE}"'"` got wrong (it
         # produced a path with literal single quotes, so cp died).
-        mkdir /tmp
+        mkdir -p /tmp
         mkdir -p "$CI_WORKSPACE/.cache/apt/partial"
         chown -R 1000:1000 "$CI_WORKSPACE/.cache/apt"
         # termux-docker has no Android property service: its toybox ships
@@ -56,12 +57,7 @@ steps:
         # the primary $LD_PRELOAD library. Answer with the level the
         # image's aosp-libs were actually built for: Android 7, under
         # 29, so every consumer keeps the direct $LD_PRELOAD variant
-        # that works without a real Android linker. The environment
-        # stays free of ANDROID__BUILD_VERSION_SDK on purpose —
-        # libtermux-exec itself reads it in every process, and a modern
-        # level would wrap every Termux-binary exec through
-        # /system/bin/linker64, which this image cannot run as a
-        # program.
+        # that works without a real Android linker.
         if [ ! -e /system/bin/getprop ]; then
           printf '%s\n' \
             '#!/system/bin/sh' \
@@ -72,25 +68,43 @@ steps:
           chmod 0755 /system/bin/getprop
         fi
         # The primary $LD_PRELOAD library must be the direct variant
-        # before `login` runs its sanity check on it, but the postinst
-        # that would set it runs only after login (the bootstrap second
-        # stage), and in a cached image it may be stale to begin with.
-        # Settle it here; the postinst re-decides identically once
-        # getprop can answer.
+        # before `login` probes it, but the postinst that would set it
+        # runs only after login (the bootstrap second stage), and in a
+        # cached image it may be stale to begin with. Settle it here;
+        # the postinst re-decides identically once getprop can answer.
         cp -a "$PREFIX/lib/libtermux-exec-direct-ld-preload.so" \
           "$PREFIX/lib/libtermux-exec-ld-preload.so"
         # Write the commissioning script. Every expansion that must
         # survive the outer shell is single-quoted here; the login shell
         # expands the rest. The workspace path is $1, never interpolated.
+        #
+        # The re-exec at the top is the fix for the cached-image failure
+        # `login set no LD_PRELOAD`: login's preload sanity probe loads
+        # the library into a throwaway process *before* it execs the
+        # shell, and the library reads its SDK level from
+        # ANDROID__BUILD_VERSION_SDK (only the postinst asks getprop).
+        # With the variable unset the library chooses the modern path
+        # that routes execs through /system/bin/linker64 — a program
+        # this image cannot run — so the probe fails and login clears
+        # $LD_PRELOAD. A fresh image lines up; a cached one does not.
+        # Exporting $LD_PRELOAD from the login shell is too late (the
+        # hook only loads at process start, so the already-running shell
+        # has no execve hook to rewrite ./bootstrap's #!/bin/sh). So
+        # pin the level the image was built for and re-exec the shell
+        # once with the direct library preloaded: the hook is then live
+        # in the process that execs bootstrap and make.
         printf '%s\n' \
+          '#!/bin/sh' \
           'set -eu' \
           'WS="$1"' \
+          'PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"' \
+          'export ANDROID__BUILD_VERSION_SDK="${ANDROID__BUILD_VERSION_SDK:-24}"' \
+          'if [ -z "${LD_PRELOAD:-}" ]; then' \
+          '  export LD_PRELOAD="$PREFIX/lib/libtermux-exec-ld-preload.so"' \
+          '  exec "$PREFIX/bin/sh" "$0" "$@"' \
+          'fi' \
           'printf "Dir::Cache::archives \"%s\";\n" "$WS/.cache/apt" > "$WS/.cache/apt/apt.conf"' \
           'export APT_CONFIG="$WS/.cache/apt/apt.conf"' \
-          'test -n "${LD_PRELOAD:-}" || {' \
-          '  echo "login set no LD_PRELOAD; is termux-exec missing?" >&2' \
-          '  exit 1' \
-          '}' \
           'mkdir -p ~/projects/system' \
           'cp -a "$WS/." ~/projects/system/' \
           'cd ~/projects/system' \
