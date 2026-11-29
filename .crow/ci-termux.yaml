@@ -5,7 +5,7 @@
 # Debian workflows do it, so a warm run downloads nothing but the index
 # lists. The image itself stays cached too (the default pull behaviour
 # reuses the agent's local copy) — the cost is that a cached image can sit
-# behind the repo, which the /system/bin/getprop stub below absorbs.
+# behind the repo, which the /system/bin/getprop stub absorbs.
 
 when:
   - event: pull_request
@@ -36,26 +36,25 @@ steps:
       - -c
       - |
         set -e
+        PREFIX=/data/data/com.termux/files/usr
+        TH=/data/data/com.termux/files/home
         # The image's /entrypoint.sh runs its fallback bootstrap second
         # stage before execing our command, then this shell runs as root
-        # (the image's default user). The root phase does the things a
-        # cached image cannot be trusted to have done — prepare the apt
-        # cache for uid 1000, answer the getprop the image lacks (so
-        # termux-exec's postinst keeps the direct LD_PRELOAD variant),
-        # settle that primary library before anything probes it, and hand
-        # the termux tree to uid 1000 — then gives the commissioning to
-        # the unprivileged `system` user.
+        # (the image's default user). The root phase does everything a
+        # cached image cannot be trusted to have done, and hands the
+        # result to the unprivileged `system` user (uid 1000) — never
+        # asking that user to read the source mount.
         #
-        # Two traps fixed here, both seen in earlier runs:
-        #  1. `login -c` hangs on Crow: with no tty, the login shell
-        #     waits forever after the bootstrap stage. GitHub hides this
-        #     because its runner supplies a pty. So no login shell — the
-        #     commissioning runs via `su system -c`.
-        #  2. `su system -c` sets HOME from passwd, and the `system`
-        #     uid's home is `/`, so `mkdir -p ~/projects` became
-        #     `mkdir -p //projects` and died on a read-only `/`. So HOME,
-        #     PREFIX, PATH, TMPDIR and the preload are all pinned
-        #     explicitly on the su command line and again in the script.
+        # Failures this structure removes, all seen in earlier runs:
+        #  1. `login -c` hangs on Crow (no tty; GitHub's pty hides it) —
+        #     so no login shell; the commissioning runs via `su system -c`.
+        #  2. `su` sets HOME from passwd and the `system` uid's home is
+        #     `/`, so `~/projects` became `//projects` on a read-only `/` —
+        #     so HOME/PREFIX/PATH/TMPDIR are pinned explicitly.
+        #  3. The checkout is a partial clone with restrictive modes
+        #     (`.git/objects/pack/*.promisor` at 0600), so `cp -a` as
+        #     uid 1000 could not read it — so the copy is done here as
+        #     root, then chowned to 1000.
         mkdir -p /tmp
         mkdir -p "$CI_WORKSPACE/.cache/apt/partial"
         chown -R 1000:1000 "$CI_WORKSPACE/.cache/apt"
@@ -66,8 +65,7 @@ steps:
         # an empty answer and skips setting the primary LD_PRELOAD
         # library. Answer with the level the image's aosp-libs were
         # built for: Android 7, under 29, so every consumer keeps the
-        # direct LD_PRELOAD variant that works without a real Android
-        # linker.
+        # direct LD_PRELOAD variant that works without a real linker.
         if [ ! -e /system/bin/getprop ]; then
           printf '%s\n' \
             '#!/system/bin/sh' \
@@ -78,20 +76,20 @@ steps:
           chmod 0755 /system/bin/getprop
         fi
         # The primary library must be the direct variant before anything
-        # loads it. The postinst that would set it runs only after a
-        # login shell, and a cached image may be stale anyway. Settle it
-        # here; the postinst re-decides identically once getprop answers.
+        # loads it; the postinst that would set it runs only after a
+        # login shell, and a cached image may be stale anyway.
         cp -a "$PREFIX/lib/libtermux-exec-direct-ld-preload.so" \
           "$PREFIX/lib/libtermux-exec-ld-preload.so"
-        # The fallback bootstrap ran as root, so some $PREFIX and home
-        # files are root-owned. The commissioning (and its apt calls) run
-        # as uid 1000, so hand the tree to that user — cheap in a
-        # container and removes a whole class of "Permission denied".
-        mkdir -p /data/data/com.termux/files/home
-        chown -R 1000:1000 "$PREFIX" /data/data/com.termux/files/home
-        # Write the commissioning script. Fixed text for everything that
-        # must survive the outer shell; the workspace path arrives as
-        # $1, never interpolated.
+        # Root reads anything, so copy the source here — the partial
+        # clone's 0600 promisor files no longer matter. The copy is then
+        # handed to uid 1000 so bootstrap, make and apt can write it.
+        mkdir -p "$TH/projects/system"
+        cp -a "$CI_WORKSPACE/." "$TH/projects/system/"
+        chown -R 1000:1000 "$PREFIX" "$TH"
+        # Write the commissioning script. Every expansion that must
+        # survive the outer shell is single-quoted; the workspace path
+        # arrives as $1, never interpolated. HOME, PREFIX, PATH and
+        # TMPDIR are re-pinned inside it, so `~` can never resolve to `/`.
         printf '%s\n' \
           '#!/bin/sh' \
           'set -eu' \
@@ -100,8 +98,8 @@ steps:
           'export PREFIX=/data/data/com.termux/files/usr' \
           'export TMPDIR="$PREFIX/tmp"' \
           'export PATH="$PREFIX/bin:$HOME/.local/bin:/system/bin:/system/xbin"' \
-          'mkdir -p "$HOME/projects/system"' \
-          'cp -a "$WS/." "$HOME/projects/system/"' \
+          'printf "Dir::Cache::archives \"%s\";\n" "$WS/.cache/apt" > "$WS/.cache/apt/apt.conf"' \
+          'export APT_CONFIG="$WS/.cache/apt/apt.conf"' \
           'cd "$HOME/projects/system"' \
           './bootstrap phone' \
           'make phone' \
@@ -113,7 +111,11 @@ steps:
         chmod 0755 /tmp/verify.sh
         # Run as the unprivileged `system` user with every variable pinned
         # on the su command line, so nothing depends on su's HOME/PATH
-        # handling and no login shell (no tty wait) is started.
+        # handling and no login shell (no tty wait) is started. The
+        # direct preload is exported before the shell starts, so
+        # libtermux-exec is loaded into the process that execs bootstrap
+        # and make, and its execve hook rewrites every #!/bin/sh shebang
+        # to the Termux prefix.
         exec /system/bin/su system -c "
           export HOME=/data/data/com.termux/files/home
           export PREFIX=/data/data/com.termux/files/usr
