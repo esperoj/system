@@ -21,19 +21,17 @@ cache:
   - key: 'termux-apt-{{ arch }}-{{ checksum ".crow/ci-termux.yaml" }}'
     restore_keys: ["termux-apt-{{ arch }}-"]
     paths: [".cache/apt"]
-
 steps:
   "Termux (phone profile)":
     image: *termux_image
+    entrypoint: ["/system/bin/sh", "-c"]
     commands:
-      # Prepare the apt cache directory inside $CI_WORKSPACE and point Termux's
-      # apt/pkg to it via APT_CONFIG (which persists across `login`).
-      - mkdir -p "$CI_WORKSPACE/.cache/apt/partial"
-      - printf 'Dir::Cache::archives "%s/.cache/apt";\n' "$CI_WORKSPACE" > /tmp/termux-apt.conf
-      - export APT_CONFIG="/tmp/termux-apt.conf"
-      # Enter through `login -c` so LD_PRELOAD=libtermux-exec-ld-preload.so
-      # is set in the environment before execve() runs any #!/bin/sh scripts.
       - |
+        set -e
+        mkdir -p "$CI_WORKSPACE/.cache/apt/partial"
+        printf 'Dir::Cache::archives "%s/.cache/apt";\n' "$CI_WORKSPACE" > /tmp/termux-apt.conf
+        export APT_CONFIG="/tmp/termux-apt.conf"
+
         login -c '
           set -e
           test -n "${LD_PRELOAD:-}" || {
