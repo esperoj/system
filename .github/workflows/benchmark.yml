@@ -6,7 +6,7 @@ on:
       runner:
         description: "Runner label (defaults to vars.default_runner)"
         required: false
-        default: ${{ vars.default_runner }}
+        default: ubuntu-latest
 
 concurrency:
   group: benchmark-${{ github.ref }}

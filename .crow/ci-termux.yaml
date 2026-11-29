@@ -13,7 +13,7 @@ variables:
     platform: linux/arm64
 
   # Omit `pull: true` so Crow uses its default pull behavior (caching the image locally).
-  termux_image: &termux_image "termux/termux-docker"
+  termux_image: &termux_image "cr.codefloe.com/docker.io/termux/termux-docker"
 
 labels: *default_runner_arm64
 
