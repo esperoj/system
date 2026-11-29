@@ -69,9 +69,9 @@ debian)
 	$SUDO apt-get install -y --no-install-recommends --no-install-suggests $PKGS
 	;;
 termux)
-	pkg update -y
+	apt-get update -y
 	# shellcheck disable=SC2086
-	pkg install -y $PKGS
+	apt-get install --no-install-recommends $PKGS
 	;;
 alpine)
 	$SUDO apk update -q
