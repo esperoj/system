@@ -188,13 +188,19 @@ jobs:
             --entrypoint /system/bin/sh termux/termux-docker \
             -c '
               set -e
-              chown -R 1000:1000 /data/data/com.termux/files/usr/var/cache/apt
-              # Termux ships APT::Keep-Downloaded-Packages "false" by
-              # default to save phone storage, so apt deletes the .deb
-              # files after install and the mounted cache directory is
-              # empty by the time the post-job save runs. Re-enable
-              # keeping downloads for CI. The 99zz- prefix sorts after
-              # the stock Termux config so this file wins.
+              # The cache can be empty (first run, or a previous run
+              # where apt deleted the .deb files). The bind mount
+              # replaces the directory wholesale, so the archives/partial
+              # subtree apt needs is gone. Create it here as root before
+              # dropping to uid 1000.
+              mkdir -p "$PREFIX/var/cache/apt/archives/partial"
+              chown -R 1000:1000 "$PREFIX/var/cache/apt"
+              # Termux ships APT::Keep-Downloaded-Packages "false" to save
+              # phone storage, so apt deletes the .deb files after install
+              # and the mounted cache directory is empty by the time the
+              # post-job save runs. Override it for CI; the default
+              # Dir::Cache::archives already resolves inside the mount,
+              # so pinning it explicitly is belt-and-braces.
               mkdir -p "$PREFIX/etc/apt/apt.conf.d"
               printf "%s\n" \
                 "APT::Keep-Downloaded-Packages \"true\";" \
