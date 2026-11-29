@@ -56,6 +56,7 @@ steps:
         #     `mkdir -p //projects` and died on a read-only `/`. So HOME,
         #     PREFIX, PATH, TMPDIR and the preload are all pinned
         #     explicitly on the su command line and again in the script.
+        mkdir -p /tmp
         mkdir -p "$CI_WORKSPACE/.cache/apt/partial"
         chown -R 1000:1000 "$CI_WORKSPACE/.cache/apt"
         # termux-docker has no Android property service: its toybox ships
