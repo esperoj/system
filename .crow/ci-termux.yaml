@@ -5,8 +5,7 @@
 # Debian workflows do it, so a warm run downloads nothing but the index
 # lists. The image itself stays cached too (the default pull behaviour
 # reuses the agent's local copy) — the cost is that a cached image can sit
-# behind the repo, which the ANDROID__BUILD_VERSION_SDK export below
-# absorbs.
+# behind the repo, which the /system/bin/getprop stub below absorbs.
 
 when:
   - event: pull_request
@@ -41,25 +40,47 @@ steps:
         # `su -i` — a clean environment. Nothing exported here reaches
         # the commissioning shell, so everything it needs is baked into
         # the login command string below, exactly as CI_WORKSPACE was
-        # the only thing that did before. The one job root has left:
-        # prepare the apt archive cache and hand it to uid 1000, the
-        # user the commissioning and apt both run as.
+        # the only thing that did before. The jobs root has left:
+        # prepare the apt archive cache, answer the getprop the image
+        # cannot, and settle the termux-exec library — all handed to
+        # uid 1000, the user the commissioning and apt both run as.
         mkdir -p "$CI_WORKSPACE/.cache/apt/partial"
         chown -R 1000:1000 "$CI_WORKSPACE/.cache/apt"
+        # termux-docker has no Android property service: its toybox ships
+        # no getprop applet, so the wrapper at $PREFIX/bin/getprop execs
+        # a /system/bin/getprop that does not exist and every asker —
+        # termux-exec's postinst and termux-exec-system-linker-exec,
+        # whenever dpkg reconfigures the package and the cached image
+        # sits behind the repo — gets an empty answer and skips setting
+        # the primary $LD_PRELOAD library. Answer with the level the
+        # image's aosp-libs were actually built for: Android 7, under
+        # 29, so every consumer keeps the direct $LD_PRELOAD variant
+        # that works without a real Android linker. The environment
+        # stays free of ANDROID__BUILD_VERSION_SDK on purpose —
+        # libtermux-exec itself reads it in every process, and a modern
+        # level would wrap every Termux-binary exec through
+        # /system/bin/linker64, which this image cannot run as a
+        # program.
+        if [ ! -e /system/bin/getprop ]; then
+          printf '%s\n' \
+            '#!/system/bin/sh' \
+            'if [ "$1" = ro.build.version.sdk ]; then echo 24; exit 0; fi' \
+            'if [ "$1" = ro.build.version.release ]; then echo 7.0; exit 0; fi' \
+            'if [ -z "$1" ]; then echo "[ro.build.version.sdk]: [24]"; exit 0; fi' \
+            'exit 0' > /system/bin/getprop
+          chmod 0755 /system/bin/getprop
+        fi
+        # The primary $LD_PRELOAD library must be the direct variant
+        # before `login` runs its sanity check on it, but the postinst
+        # that would set it runs only after login (the bootstrap second
+        # stage), and in a cached image it may be stale to begin with.
+        # Settle it here; the postinst re-decides identically once
+        # getprop can answer.
+        cp -a "$PREFIX/lib/libtermux-exec-direct-ld-preload.so" \
+          "$PREFIX/lib/libtermux-exec-ld-preload.so"
         /entrypoint.sh login -c '
           set -e
           WS="'"${CI_WORKSPACE}"'"
-          # termux-docker has no getprop (its toybox lacks the applet)
-          # and no Termux app to export the build SDK, so the termux-exec
-          # postinst cannot learn the Android level when dpkg reconfigures
-          # the package. That happens the moment the cached image sits
-          # behind the repo: termux-exec is Essential and feeds termux-tools,
-          # the package this very login comes from, so apt fix-broken
-          # upgrades it mid-commissioning, and termux-exec versions before
-          # 2.5.0 aborted dpkg right there. State the level the way a
-          # device does; without a SELinux context in the container the
-          # direct LD_PRELOAD variant is chosen either way.
-          export ANDROID__BUILD_VERSION_SDK=36
           # The apt archive cache, pointed into the workspace (Crow only
           # caches workspace paths) by an apt.conf the unprivileged user
           # itself writes — the environment this script runs in is the

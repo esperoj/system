@@ -249,3 +249,38 @@ design to reduce those daily friction of syncing and backup. i currently ran .lo
   shfmt binaries — and its termux job mounts a termux-apt directory
   over the container's apt cache, chowned through the image itself,
   the one thing there that starts root.
+
+* DONE The termux job still failed after the SDK export — libtermux-exec reads it too
+  Both CIs moved past the postinst with =ANDROID__BUILD_VERSION_SDK=36=
+  exported inside the commissioning, and both failed differently one
+  step later. The export was never a postinst-only answer:
+  =libtermux-exec-ld-preload.so= itself reads =ANDROID__BUILD_VERSION_SDK=
+  in every process it is preloaded into — the same variable the Termux
+  app exports on a device — and with a claimed level >= 29 plus the
+  container's LSM context (=cat /proc/self/attr/current= there answers
+  a non-Android =unconfined=, which is no =untrusted_app_25/27=
+  exemption) the library concluded that every Termux-binary exec must
+  be wrapped through =/system/bin/linker64=; the image's aosp-libs
+  linker cannot be run as a program, so on GitHub every wrapped exec
+  printed =This is mkdir, the helper program for dynamic executables.=,
+  created nothing, and the commissioning died at =cd:= on a directory
+  the "mkdir" never made. Crow never got that far: its cached image
+  ships the primary library in whatever state the image build left it,
+  =login= unsets =$LD_PRELOAD= when its probe against a stale library
+  fails, and the probe runs before the bootstrap second stage that
+  would have re-set the library — so the commissioning's own =login set
+  no LD_PRELOAD= check fired first.
+  The machine now answers its own question instead of wearing a
+  costume: the root phase installs a =/system/bin/getprop= stub — the
+  one path the image's own getprop wrapper already execs — reporting
+  Android 7, SDK 24, the level the image's aosp-libs were actually
+  built for: under 29, so the postinst,
+  =termux-exec-system-linker-exec= and every later dpkg reconfigure
+  keep the direct =$LD_PRELOAD= variant that works without a real
+  Android linker, while the environment stays free of the SDK the
+  library trusts over any getprop. The same root phase settles the
+  primary library to the direct variant before =login= probes it,
+  which a cached image cannot be trusted to have done. GitHub's termux
+  job now runs its root phase and the commissioning in the same
+  container through an entrypoint override — the exact shape of the
+  Crow step, no privileged mode, no Docker-in-Docker, no kaniko.

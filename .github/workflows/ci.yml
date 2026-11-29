@@ -175,34 +175,63 @@ jobs:
           #
           # The apt cache: termux-docker downloads its packages into the
           # container's $PREFIX/var/cache/apt, so mount the cached
-          # directory over it. The container starts root and drops to uid
-          # 1000 for the commissioning, so hand the directory over first —
-          # through the image itself, the one thing here that starts root.
+          # directory over it. Everything the job needs root for happens
+          # in the same container, before /entrypoint.sh drops to uid 1000:
+          # chown the cache directory to the commissioning user, answer the
+          # getprop the image cannot, and settle the termux-exec library
+          # before login checks it — the same root phase the Crow step
+          # performs inside its step container, so one docker run replaces
+          # the chown-helper run and the login run.
           mkdir -p "$PWD/.cache/termux-apt"
-          docker run --rm -v "$PWD/.cache/termux-apt:/mnt" \
-            --entrypoint /system/bin/sh termux/termux-docker \
-            -c 'chown -R 1000:1000 /mnt'
           docker run --rm -v "$PWD:/src:ro" \
             -v "$PWD/.cache/termux-apt:/data/data/com.termux/files/usr/var/cache/apt" \
-            termux/termux-docker login -c '
-            set -e
-            # The image ships no getprop (its toybox lacks the applet) and
-            # no Termux app to export the build SDK, so state the Android
-            # level the way a device does — the termux-exec postinst needs
-            # it whenever dpkg reconfigures the package and the repo has
-            # moved ahead of the image.
-            export ANDROID__BUILD_VERSION_SDK=36
-            test -n "${LD_PRELOAD:-}" || {
-              echo "login set no LD_PRELOAD; is termux-exec missing?" >&2
-              exit 1
-            }
-            mkdir -p ~/projects/system
-            cp -a /src/. ~/projects/system/
-            cd ~/projects/system
-            ./bootstrap phone
-            make phone
-            export PATH="$HOME/.local/bin:$PATH"
-            command -v dot vault jq rclone restic age 7z stow
-            dot ls
-            make update
-          '
+            --entrypoint /system/bin/sh termux/termux-docker \
+            -c '
+              set -e
+              chown -R 1000:1000 /data/data/com.termux/files/usr/var/cache/apt
+              # termux-docker has no Android property service: its toybox
+              # ships no getprop applet, so the wrapper at $PREFIX/bin/getprop
+              # execs a /system/bin/getprop that does not exist and every
+              # asker — termux-exec postinst and termux-exec-system-linker-exec,
+              # whenever dpkg reconfigures the package mid-commissioning —
+              # gets an empty answer and skips setting the primary LD_PRELOAD
+              # library. Answer with the level the aosp-libs in the image were
+              # built for: Android 7, under 29, so every consumer keeps the
+              # direct LD_PRELOAD variant that works without a real Android
+              # linker. The environment stays free of ANDROID__BUILD_VERSION_SDK
+              # on purpose — libtermux-exec itself reads it in every process,
+              # and a modern level would wrap every Termux-binary exec through
+              # /system/bin/linker64, which this image cannot run as a program.
+              if [ ! -e /system/bin/getprop ]; then
+                printf "%s\n" \
+                  "#!/system/bin/sh" \
+                  "if [ \"\$1\" = ro.build.version.sdk ]; then echo 24; exit 0; fi" \
+                  "if [ \"\$1\" = ro.build.version.release ]; then echo 7.0; exit 0; fi" \
+                  "if [ -z \"\$1\" ]; then echo \"[ro.build.version.sdk]: [24]\"; exit 0; fi" \
+                  "exit 0" > /system/bin/getprop
+                chmod 0755 /system/bin/getprop
+              fi
+              # The primary LD_PRELOAD library must be the direct variant
+              # before login runs its sanity check on it, but the postinst
+              # that would set it runs only after login (the bootstrap
+              # second stage). Settle it here; the postinst re-decides
+              # identically once getprop can answer.
+              cp -a "$PREFIX/lib/libtermux-exec-direct-ld-preload.so" \
+                "$PREFIX/lib/libtermux-exec-ld-preload.so"
+              /entrypoint.sh login -c "
+                set -e
+                test -n \"\${LD_PRELOAD:-}\" || {
+                  echo \"login set no LD_PRELOAD; is termux-exec missing?\" >&2
+                  exit 1
+                }
+                mkdir -p ~/projects/system
+                cp -a /src/. ~/projects/system/
+                cd ~/projects/system
+                ./bootstrap phone
+                make phone
+                export PATH=\"\$HOME/.local/bin:\$PATH\"
+                command -v dot vault jq rclone restic age 7z stow
+                dot ls
+                make update
+              "
+            '

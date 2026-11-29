@@ -543,7 +543,7 @@ GitHub Actions (~.github/workflows/ci.yml~) exercises the system on every push t
 
 Image publishing to the codefloe registry stays in ~.crow/publish.yaml~ (cron/manual).
 
-Every job that installs packages carries a cache beside it, on both CIs, under the same scheme: the apt archive — Termux's own included — is redirected into the workspace under keys that roll with the file that lists the packages (restore-keys bridge the roll with the previous archive), and the pinned bats and shfmt binaries sit under immutable keys, downloaded once and restored forever after. The termux jobs state ~ANDROID__BUILD_VERSION_SDK~ themselves: the image ships no ~getprop~ applet for termux-exec's postinst to read, and no Termux app to export the level, so dpkg's question is answered before it is asked.
+Every job that installs packages carries a cache beside it, on both CIs, under the same scheme: the apt archive — Termux's own included — is redirected into the workspace under keys that roll with the file that lists the packages (restore-keys bridge the roll with the previous archive), and the pinned bats and shfmt binaries sit under immutable keys, downloaded once and restored forever after. The termux jobs answer ~getprop~ themselves: the image ships no ~getprop~ applet and no Termux app to export the level, so the step's root phase installs a ~#!/system/bin/getprop~ stub reporting the Android level the image's aosp-libs were built for — Android 7, below the level where termux-exec would wrap exec through the system linker — keeping the direct ~LD_PRELOAD~ variant that works in the container; ~ANDROID__BUILD_VERSION_SDK~ is deliberately kept out of the environment, which ~libtermux-exec~ itself reads in every process.
 
 · Code quality contract
 
