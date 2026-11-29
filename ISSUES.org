@@ -8,6 +8,28 @@
 # CLOSED states: DONE, WONTFIX, DUPLICATE
 #+TYP_TODO: TODO(t) IN_PROGRESS(i) WAITING(w) | DONE(d) WONTFIX(x) DUPLICATE(u)
 
+* DONE Simplify the binary-acquisition trio without losing features
+  The fetch engine in =lib.sh= now owns everything URL-shaped: placeholder
+  substitution ({OS} {ARCH} {XARCH} {UARCH}) happens inside
+  =fetch_resolve_url=, so callers write patterns in terms of the machine;
+  the archive-naming probe and install-tool's release identity became
+  =fetch_url_name= and =fetch_release_id=, both built on the one
+  following-HEAD helper (the probe used to be written four times across
+  the three scripts); the =gh:= resolver's nested fallback flattened into
+  two readable strategies (REST API, expanded_assets page) sharing
+  =_gh_latest_tag=; and =fetch_extract= extracts every compressed
+  tarball through =tar -xf='s auto-detection. The verbs shrank to their
+  gates: fetch-bin names the archive before downloading (no rename step)
+  and picks candidates in one most-specific-first pass; install-tool is
+  PATH check -> resolve -> compare -> fetch -> record; uninstall-tool
+  captures =command -v= once and stays deliberately lib-free. Two edge
+  behaviors improved while pinning: a repo without releases now fails
+  loudly instead of assembling a garbage tarball URL, and plain =.tar=
+  archives extract instead of being copied as fake executables. Tests
+  pin the substitution (incl. the android->linux mapping), archive
+  naming, release identity, the full install-tool gate with its
+  no-download update skip, and uninstall-tool's lib-independence.
+
 * DONE Add tests using bat-core for all modules and update ci too.
   tests/ is the bats-core suite: module contracts (guarded makefile, every
   goal and both verbs parse) and CLI behaviour, all hermetic. `make test`

@@ -1,7 +1,8 @@
 # lib.sh — the engines: OS/arch/machine resolution and the offline parts
 # of the fetch engine. The environment the library reads is fully mocked
-# (uname through a PATH file, env files through the sandbox HOME), so
-# these tests hold on every host that can run bats.
+# (uname through a PATH file, env files through the sandbox HOME, curl
+# through PATH mocks), so these tests hold on every host that can run
+# bats.
 
 load 'test_helper'
 
@@ -87,6 +88,23 @@ LIB="$REPO_ROOT/modules/lib/dotfiles/.local/lib/sh/lib.sh"
 	[ "$output" = "https://example.com/some/asset.tar.gz" ]
 }
 
+@test "fetch engine: placeholders are substituted from the OS engine" {
+	mocks
+	mock_uname Linux x86_64
+	run sh -c '. "$1"; fetch_resolve_url "https://example.com/dl/tool-{OS}-{ARCH}.tar.gz"' sh "$LIB"
+	[ "$status" -eq 0 ]
+	[ "$output" = "https://example.com/dl/tool-linux-amd64.tar.gz" ]
+}
+
+@test "fetch engine: {OS} maps android to linux, the asset naming" {
+	mocks
+	mock_uname Linux aarch64
+	mock_termux
+	run sh -c '. "$1"; fetch_resolve_url "https://example.com/dl/tool-{OS}-{UARCH}.tar.gz"' sh "$LIB"
+	[ "$status" -eq 0 ]
+	[ "$output" = "https://example.com/dl/tool-linux-aarch64.tar.gz" ]
+}
+
 @test "fetch engine: unsupported schemes fail loudly" {
 	run sh -c '. "$1"; fetch_resolve_url "ftp://nope.invalid/x"' sh "$LIB"
 	[ "$status" -ne 0 ]
@@ -94,6 +112,69 @@ LIB="$REPO_ROOT/modules/lib/dotfiles/.local/lib/sh/lib.sh"
 	*"Unsupported source scheme"*) ;;
 	*) return 1 ;;
 	esac
+}
+
+@test "fetch engine: an archive-looking basename names itself, no probe" {
+	mocks
+	# curl must not run: no mock answers it, and none is needed
+	printf '#!/bin/sh\necho "fetch engine test: curl must not run" >&2\nexit 1\n' >"$MOCKS/curl"
+	chmod +x "$MOCKS/curl"
+	run sh -c '. "$1"; fetch_url_name "https://example.com/some/tool-v1.2.3.tar.gz"' sh "$LIB"
+	[ "$status" -eq 0 ]
+	[ "$output" = "tool-v1.2.3.tar.gz" ]
+}
+
+@test "fetch engine: a generic name resolves through the redirect chain" {
+	mocks
+	cat >"$MOCKS/curl" <<'EOF'
+#!/bin/sh
+# test mock: answer the following probe with the final asset URL
+followed=0 fmt=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-fsSIL) followed=1 ;;
+	-w) fmt=$2; shift ;;
+	esac
+	shift
+done
+if [ -n "$fmt" ]; then
+	[ "$followed" -eq 1 ] && printf 'https://cdn.example.com/mytool-v2.0.0.tar.gz\n'
+fi
+exit 0
+EOF
+	chmod +x "$MOCKS/curl"
+	run sh -c '. "$1"; fetch_url_name "https://example.com/latest?for=linux/amd64"' sh "$LIB"
+	[ "$status" -eq 0 ]
+	[ "$output" = "mytool-v2.0.0.tar.gz" ]
+}
+
+@test "fetch engine: release identity drops the signed query string" {
+	mocks
+	cat >"$MOCKS/curl" <<'EOF'
+#!/bin/sh
+# test mock: the probe lands on a signed URL
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-w) printf 'https://cdn.example.com/age-v1.3.2-linux-amd64.tar.gz?sig=per-request'; exit 0 ;;
+	esac
+	shift
+done
+exit 0
+EOF
+	chmod +x "$MOCKS/curl"
+	run sh -c '. "$1"; fetch_release_id "https://dl.example.com/age/latest"' sh "$LIB"
+	[ "$status" -eq 0 ]
+	[ "$output" = "https://cdn.example.com/age-v1.3.2-linux-amd64.tar.gz" ]
+}
+
+@test "fetch engine: a versioned GitHub download URL is its own identity" {
+	mocks
+	# curl must not run: the tag rides in the path, no probe is spent
+	printf '#!/bin/sh\nexit 1\n' >"$MOCKS/curl"
+	chmod +x "$MOCKS/curl"
+	run sh -c '. "$1"; fetch_release_id "https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-amd64"' sh "$LIB"
+	[ "$status" -eq 0 ]
+	[ "$output" = "https://github.com/jqlang/jq/releases/download/jq-1.8.1/jq-linux-amd64" ]
 }
 
 @test "fetch engine: extraction unpacks a tarball" {

@@ -4,8 +4,9 @@
 # bootstrap, pointing at the repo) or ~/.local/lib (installed, standalone).
 # Sections: OS engine (exports OS DISTRO ARCH XARCH UARCH), machine engine
 # (resolves MACHINE_TYPE: explicit environment first, then
-# ~/.config/env/*.env) and fetch engine (URL resolution, download,
-# extraction — used by fetch-bin).
+# ~/.config/env/*.env) and fetch engine (URL resolution with placeholder
+# substitution, archive naming, release identity, download, extraction —
+# used by fetch-bin and install-tool).
 set -eu
 
 # --- OS engine ---------------------------------------------------------
@@ -75,14 +76,125 @@ export MACHINE_TYPE="${MACHINE_TYPE:-}"
 unset _env
 
 # --- Fetch engine ------------------------------------------------------
+# Public surface: fetch_resolve_url (source -> concrete URL, placeholders
+# substituted), fetch_url_name (URL -> the archive name actually served),
+# fetch_release_id (URL -> its canonical identity for change detection),
+# fetch_download, fetch_extract. _-prefixed helpers are internal.
 
-# Resolve input to a concrete download URL
-# Supports:
-#   - Direct HTTP/HTTPS URLs (passthrough)
-#   - GitHub repos via "gh:owner/repo" [regex] (API with sed/jq + expanded_assets web fallback)
+# Substitute {OS} {ARCH} {XARCH} {UARCH} placeholders with the OS engine's
+# values. {OS} maps android to linux: upstream archives never publish
+# "android" assets, and their static linux builds are what run under
+# Termux.
+_fetch_subst() {
+	_sub_os=$OS
+	case "$OS" in
+	android) _sub_os=linux ;;
+	esac
+	printf '%s' "$1" | sed -e "s|{OS}|$_sub_os|g" -e "s|{ARCH}|$ARCH|g" -e "s|{XARCH}|$XARCH|g" -e "s|{UARCH}|$UARCH|g"
+}
+
+# The URL the redirect chain ends at (empty when the probe fails). The
+# probe follows the whole chain — a single hop is not enough on
+# multi-hop CDNs — and is what names the real asset behind generic
+# "latest" links and what gives a release its identity.
+_fetch_effective_url() {
+	curl -fsSIL -o /dev/null -w '%{url_effective}' "$1" 2>/dev/null || true
+}
+
+# Does this basename name an archive fetch_extract handles?
+_fetch_is_archive() {
+	case "$1" in
+	*.tar | *.tar.gz | *.tgz | *.tar.xz | *.tar.zst | *.tar.bz2 | *.zip | *.bz2 | *.gz) return 0 ;;
+	*) return 1 ;;
+	esac
+}
+
+# The archive name a URL serves: the requested basename when it already
+# looks like an archive, else the one the redirect chain ends at — a
+# generic name ("latest" from dl.filippo.io) hides the real asset behind
+# a redirect.
+fetch_url_name() {
+	_name=$(basename "${1%%\?*}")
+	if ! _fetch_is_archive "$_name"; then
+		_candidate=$(basename "$(_fetch_effective_url "$1" | sed 's/[?#].*$//')")
+		if _fetch_is_archive "$_candidate"; then
+			_name=$_candidate
+		fi
+	fi
+	printf '%s\n' "$_name"
+}
+
+# --- GitHub release resolution -----------------------------------------
+# Two asset strategies tried in order, each printing the asset URL or
+# nothing and never failing the pipeline (a curl error reads as
+# "strategy unavailable"): the REST API first, then the releases page's
+# expanded_assets fragment, which bypasses API rate limits. The tag the
+# /releases/latest redirect names serves both the fragment fallback and
+# the patternless source tarball.
+
+# The latest release's tag, via the /releases/latest redirect. Empty
+# when the redirect does not name a tag (no releases published).
+_gh_latest_tag() {
+	_fetch_effective_url "https://github.com/$1/releases/latest" | sed -n 's|.*/tag/||p'
+}
+
+# 1. The GitHub REST API (authenticated or unauthenticated).
+_gh_api() {
+	_gh_repo=$1
+	_gh_pat=$2
+	_gh_url=""
+	set -- -fsSL -H "User-Agent: fetch-bin" -H "Accept: application/vnd.github+json"
+	[ -n "${GITHUB_TOKEN:-}" ] && set -- "$@" -H "Authorization: Bearer ${GITHUB_TOKEN}"
+	_gh_json=$(curl "$@" "https://api.github.com/repos/${_gh_repo}/releases/latest" 2>/dev/null) || _gh_json=""
+	if [ -n "$_gh_json" ]; then
+		# jq when available, else POSIX sed (breaks the chicken-and-egg
+		# dependency of fetching jq with jq)
+		if command -v jq >/dev/null 2>&1; then
+			_gh_url=$(printf '%s\n' "$_gh_json" | jq -r '.assets[].browser_download_url // empty' 2>/dev/null | grep -E "$_gh_pat" | head -n 1 || true)
+		fi
+		if [ -z "$_gh_url" ]; then
+			_gh_url=$(printf '%s\n' "$_gh_json" | sed -n 's/.*"browser_download_url":[[:space:]]*"\([^"]*\)".*/\1/p' | grep -E "$_gh_pat" | head -n 1 || true)
+		fi
+	fi
+	printf '%s\n' "$_gh_url"
+}
+
+# 2. The expanded_assets fragment of the releases page — no API rate
+#    limit. The fragment path rides in the page's HTML, or is derived
+#    from the tag the /releases/latest redirect names.
+_gh_assets_page() {
+	_gh_repo=$1
+	_gh_pat=$2
+	_gh_url=""
+	_gh_assets=""
+	_gh_path=$(curl -fsSL "https://github.com/${_gh_repo}/releases/latest" 2>/dev/null | grep -oE '[^"]*expanded_assets/[^"]+' | head -n 1 || true)
+	if [ -z "$_gh_path" ]; then
+		_gh_tag=$(_gh_latest_tag "$_gh_repo")
+		[ -n "$_gh_tag" ] && _gh_path="${_gh_repo}/releases/expanded_assets/${_gh_tag}"
+	fi
+	case "$_gh_path" in
+	http://* | https://*) _gh_assets=$_gh_path ;;
+	/*) _gh_assets="https://github.com$_gh_path" ;;
+	?*) _gh_assets="https://github.com/$_gh_path" ;;
+	esac
+	if [ -n "$_gh_assets" ]; then
+		_gh_html=$(curl -fsSL "$_gh_assets" 2>/dev/null) || _gh_html=""
+		_gh_url=$(printf '%s\n' "$_gh_html" | grep -oE 'href="[^"]*/releases/download/[^"]+"' | sed -e 's/^href="//' -e 's/"$//' -e 's/[?#].*//' | grep -E "$_gh_pat" | head -n 1 || true)
+		case "$_gh_url" in
+		/*) _gh_url="https://github.com${_gh_url}" ;;
+		esac
+	fi
+	printf '%s\n' "$_gh_url"
+}
+
+# Resolve a source to a concrete download URL. Sources: direct http(s)
+# URLs (passthrough), GitHub repos via "gh:owner/repo" [asset-regex]
+# (the two strategies above; without a regex, the latest release's
+# source tarball). Placeholders are substituted first, so callers write
+# patterns in terms of the machine, never the asset naming at hand.
 fetch_resolve_url() {
-	_source="$1"
-	_pattern="${2:-}"
+	_source=$(_fetch_subst "$1")
+	_pattern=$(_fetch_subst "${2:-}")
 	case "$_source" in
 	http://* | https://*)
 		echo "$_source"
@@ -90,67 +202,21 @@ fetch_resolve_url() {
 	gh:*)
 		_repo="${_source#gh:}"
 		if [ -n "$_pattern" ]; then
-			_url=""
-
-			# 1. Attempt GitHub REST API (authenticated or unauthenticated)
-			_api_url="https://api.github.com/repos/${_repo}/releases/latest"
-			set -- -fsSL -H "User-Agent: fetch-bin" -H "Accept: application/vnd.github+json"
-			[ -n "${GITHUB_TOKEN:-}" ] && set -- "$@" -H "Authorization: Bearer ${GITHUB_TOKEN}"
-			_json=$(curl "$@" "$_api_url" 2>/dev/null) || _json=""
-
-			if [ -n "$_json" ]; then
-				# If jq is available, use it; otherwise parse with POSIX sed (breaks chicken-and-egg dependency)
-				if command -v jq >/dev/null 2>&1; then
-					_url=$(printf '%s\n' "$_json" | jq -r '.assets[].browser_download_url // empty' 2>/dev/null | grep -E "$_pattern" | head -n 1 || true)
-				fi
-				if [ -z "$_url" ]; then
-					_url=$(printf '%s\n' "$_json" | sed -n 's/.*"browser_download_url":[[:space:]]*"\([^"]*\)".*/\1/p' | grep -E "$_pattern" | head -n 1 || true)
-				fi
-			fi
-
-			# 2. Fallback: Scrape GitHub's expanded_assets fragment (bypasses API rate limits)
+			_url=$(_gh_api "$_repo" "$_pattern")
 			if [ -z "$_url" ]; then
-				_html_rel=$(curl -fsSL "https://github.com/${_repo}/releases/latest" 2>/dev/null) || _html_rel=""
-				_assets_path=$(printf '%s\n' "$_html_rel" | grep -oE '[^"]*expanded_assets/[^"]+' | head -n 1 || true)
-
-				_assets_url=""
-				if [ -n "$_assets_path" ]; then
-					case "$_assets_path" in
-					http://* | https://*) _assets_url="$_assets_path" ;;
-					/*) _assets_url="https://github.com${_assets_path}" ;;
-					*) _assets_url="https://github.com/${_assets_path}" ;;
-					esac
-				else
-					# Derive tag from redirect if the fragment tag was not in the HTML
-					_tag=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/${_repo}/releases/latest" 2>/dev/null | sed -e 's|.*/releases/tag/||' -e 's|.*/tag/||')
-					if [ -n "$_tag" ] && [ "$_tag" != "https://github.com/${_repo}/releases/latest" ]; then
-						_assets_url="https://github.com/${_repo}/releases/expanded_assets/${_tag}"
-					fi
-				fi
-
-				if [ -n "$_assets_url" ]; then
-					_html_assets=$(curl -fsSL "$_assets_url" 2>/dev/null) || _html_assets=""
-					_url=$(printf '%s\n' "$_html_assets" | grep -oE 'href="[^"]*/releases/download/[^"]+"' | sed -e 's/^href="//' -e 's/"$//' -e 's/[?#].*//' | grep -E "$_pattern" | head -n 1 || true)
-					if [ -n "$_url" ]; then
-						case "$_url" in
-						/*) _url="https://github.com${_url}" ;;
-						esac
-					fi
-				fi
+				_url=$(_gh_assets_page "$_repo" "$_pattern")
 			fi
-
-			[ -z "$_url" ] && {
+			if [ -z "$_url" ]; then
 				echo "fetch: Asset matching '$_pattern' not found for ${_repo}" >&2
 				return 1
-			}
+			fi
 			echo "$_url"
 		else
-			# Resolve latest tag via redirect for source tarballs
-			_tag=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/${_repo}/releases/latest" 2>/dev/null | sed -e 's|.*/releases/tag/||' -e 's|.*/tag/||')
-			[ -z "$_tag" ] && {
+			_tag=$(_gh_latest_tag "$_repo")
+			if [ -z "$_tag" ]; then
 				echo "fetch: Failed to resolve latest tag for ${_repo}" >&2
 				return 1
-			}
+			fi
 			echo "https://github.com/${_repo}/archive/refs/tags/${_tag}.tar.gz"
 		fi
 		;;
@@ -169,24 +235,17 @@ fetch_download() {
 	curl -fsSL -o "$_output" "$_url"
 }
 
-# Portable extraction into a destination directory
-# Extracts all formats cleanly without GNU/BSD tar flag incompatibilities
+# Portable extraction into a destination directory. tar auto-detects its
+# compression on every modern platform (GNU, BSD/libarchive, busybox),
+# so one arm covers every compressed tarball; the single-file
+# compressors and the raw-executable fallback stay explicit.
 fetch_extract() {
 	_archive="$1"
 	_dest="$2"
 	mkdir -p "$_dest"
 	case "$_archive" in
-	*.tar.gz | *.tgz)
-		tar -xzf "$_archive" -C "$_dest"
-		;;
-	*.tar.xz)
-		tar -xJf "$_archive" -C "$_dest"
-		;;
-	*.tar.zst)
-		tar --zstd -xf "$_archive" -C "$_dest"
-		;;
-	*.tar.bz2)
-		tar -xjf "$_archive" -C "$_dest"
+	*.tar | *.tar.gz | *.tgz | *.tar.xz | *.tar.zst | *.tar.bz2)
+		tar -xf "$_archive" -C "$_dest"
 		;;
 	*.zip)
 		unzip -q -o "$_archive" -d "$_dest"
@@ -204,5 +263,19 @@ fetch_extract() {
 		_name=$(basename "$_archive")
 		cp "$_archive" "$_dest/$_name"
 		;;
+	esac
+}
+
+# The canonical identity of a resolved release URL, for change
+# detection: a versioned github.com/.../releases/download/ URL is its
+# own identity (the tag rides in the path, so "already latest" is a
+# zero-probe string comparison); a direct "latest" link resolves to the
+# same URL on every run, so its identity is the concrete asset the
+# redirect chain ends at — signed query strings differ per request and
+# are dropped.
+fetch_release_id() {
+	case "$1" in
+	*github.com/*/releases/download/*) printf '%s\n' "$1" ;;
+	*) _fetch_effective_url "$1" | sed 's/[?#].*$//' ;;
 	esac
 }

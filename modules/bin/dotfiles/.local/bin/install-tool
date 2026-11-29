@@ -15,16 +15,16 @@
 #   [asset-pattern]   regex selecting the release asset
 #   [archive-binary]  binary name inside the archive, when it differs
 #
-# Placeholders {OS} {ARCH} {XARCH} {UARCH} are substituted from the OS
-# engine (lib.sh): ARCH is Go-style (amd64), XARCH is vendor-style (x64),
-# UARCH is uname-style (x86_64).
-# {OS} maps android to linux: upstream archives never publish "android"
-# assets, and their static linux builds are what run under Termux.
+# Placeholders {OS} {ARCH} {XARCH} {UARCH} are substituted by the fetch
+# engine (lib.sh) from the OS engine's values: ARCH is Go-style (amd64),
+# XARCH is vendor-style (x64), UARCH is uname-style (x86_64). {OS} maps
+# android to linux: upstream archives never publish "android" assets,
+# and their static linux builds are what run under Termux.
 #
-# State: the identity of the release actually fetched (see release_id
-# below) is recorded in ~/.local/state/system/tools/<name>/url (XDG-aware).
-# That record is the comparison base for --update and the provenance for
-# uninstall-tool; deleting it only costs one re-fetch.
+# State: the identity of the release actually fetched (fetch_release_id
+# in lib.sh) is recorded in ~/.local/state/system/tools/<name>/url
+# (XDG-aware). That record is the comparison base for --update and the
+# provenance for uninstall-tool; deleting it only costs one re-fetch.
 set -eu
 
 UPDATE=0
@@ -67,31 +67,8 @@ if [ -n "$where" ]; then
 	fi
 fi
 
-case "$OS" in
-android) ASSET_OS="linux" ;;
-*) ASSET_OS="$OS" ;;
-esac
-
-src=$(printf '%s' "$src" | sed -e "s|{OS}|$ASSET_OS|g" -e "s|{ARCH}|$ARCH|g" -e "s|{XARCH}|$XARCH|g" -e "s|{UARCH}|$UARCH|g")
-pat=$(printf '%s' "$pat" | sed -e "s|{OS}|$ASSET_OS|g" -e "s|{ARCH}|$ARCH|g" -e "s|{XARCH}|$XARCH|g" -e "s|{UARCH}|$UARCH|g")
-
-# The release identity, recorded at fetch time and compared on --update:
-#   - a gh: source resolves to a versioned URL (the tag rides in the path),
-#     so the identity is the URL itself and "already latest" is a
-#     zero-probe string comparison;
-#   - a direct "latest" link resolves to the same URL on every run, so its
-#     identity is the concrete asset the redirect chain ends at; signed
-#     query strings differ per request and are dropped.
-release_id() {
-	_u="$1"
-	case "$_u" in
-	*github.com/*/releases/download/*) printf '%s\n' "$_u" ;;
-	*) curl -fsSIL -o /dev/null -w '%{url_effective}' "$_u" | sed 's/[?#].*$//' ;;
-	esac
-}
-
 url=$(fetch_resolve_url "$src" "$pat")
-canonical=$(release_id "$url")
+canonical=$(fetch_release_id "$url")
 
 if [ "$UPDATE" -eq 1 ] && [ -f "$STATE/url" ]; then
 	recorded=$(cat "$STATE/url")

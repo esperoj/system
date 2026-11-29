@@ -150,6 +150,17 @@ load 'test_helper'
 	esac
 }
 
+@test "uninstall-tool: no library anywhere is no problem (lib-independence is the feature)" {
+	sandbox
+	mkdir -p "$HOME/.local/bin"
+	printf '#!/bin/sh\n' >"$HOME/.local/bin/foo"
+	# no repo lib, no installed lib: the mirror must still work, because
+	# it may run after the lib module itself has been unstowed
+	run env LIB_DIR=/nonexistent HOME="$HOME" uninstall-tool foo
+	[ "$status" -eq 0 ]
+	[ ! -e "$HOME/.local/bin/foo" ]
+}
+
 @test "fetch-bin: usage without arguments" {
 	run fetch-bin
 	[ "$status" -ne 0 ]
@@ -210,4 +221,90 @@ EOF
 	[ "$(cat "$HOME/.local/bin/mytool")" = '#!/bin/sh
 echo mytool' ]
 	[ -x "$HOME/.local/bin/mytool" ]
+}
+
+@test "install-tool: fetches through the gate and records the release identity" {
+	sandbox
+	mocks
+	# A real tarball with one executable, served by the curl mock: the
+	# GitHub API answers with one linux-amd64 asset; downloads copy the
+	# fixed tarball. Covers both parsers: jq where installed, sed elsewhere.
+	mkdir -p "$HOME/src/mytool"
+	printf '#!/bin/sh\necho mytool\n' >"$HOME/src/mytool/mytool"
+	chmod 755 "$HOME/src/mytool/mytool"
+	tar -czf "$HOME/src/mytool.tar.gz" -C "$HOME/src" mytool
+	export TARBALL="$HOME/src/mytool.tar.gz"
+	cat >"$MOCKS/curl" <<'EOF'
+#!/bin/sh
+# test mock: the GitHub API answers with one asset; downloads copy the
+# fixed tarball
+case "$*" in
+*api.github.com*)
+	printf '{"assets":[{"browser_download_url":"https://github.com/acme/mytool/releases/download/v2.0.0/mytool-v2.0.0-linux-amd64.tar.gz"}]}'
+	exit 0
+	;;
+esac
+out=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-o) out=$2; shift ;;
+	esac
+	shift
+done
+if [ -n "$out" ] && [ "$out" != /dev/null ]; then
+	cp "$TARBALL" "$out"
+fi
+exit 0
+EOF
+	chmod +x "$MOCKS/curl"
+	run env LIB_DIR="$LIB_DIR" install-tool mytool gh:acme/mytool 'mytool-.*-{OS}-{ARCH}\.tar\.gz$'
+	[ "$status" -eq 0 ]
+	[ "$(cat "$HOME/.local/bin/mytool")" = '#!/bin/sh
+echo mytool' ]
+	[ -x "$HOME/.local/bin/mytool" ]
+	[ "$(cat "$HOME/.local/state/system/tools/mytool/url")" = "https://github.com/acme/mytool/releases/download/v2.0.0/mytool-v2.0.0-linux-amd64.tar.gz" ]
+}
+
+@test "install-tool: --update with an unchanged release is a no-download skip" {
+	sandbox
+	mocks
+	mkdir -p "$HOME/src/mytool"
+	printf '#!/bin/sh\necho mytool\n' >"$HOME/src/mytool/mytool"
+	chmod 755 "$HOME/src/mytool/mytool"
+	tar -czf "$HOME/src/mytool.tar.gz" -C "$HOME/src" mytool
+	export TARBALL="$HOME/src/mytool.tar.gz"
+	cat >"$MOCKS/curl" <<'EOF'
+#!/bin/sh
+# test mock: the GitHub API answers with one asset; downloads copy the
+# fixed tarball
+case "$*" in
+*api.github.com*)
+	printf '{"assets":[{"browser_download_url":"https://github.com/acme/mytool/releases/download/v2.0.0/mytool-v2.0.0-linux-amd64.tar.gz"}]}'
+	exit 0
+	;;
+esac
+out=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-o) out=$2; shift ;;
+	esac
+	shift
+done
+if [ -n "$out" ] && [ "$out" != /dev/null ]; then
+	cp "$TARBALL" "$out"
+fi
+exit 0
+EOF
+	chmod +x "$MOCKS/curl"
+	run env LIB_DIR="$LIB_DIR" install-tool mytool gh:acme/mytool 'mytool-.*-{OS}-{ARCH}\.tar\.gz$'
+	[ "$status" -eq 0 ]
+	# The tarball disappears: a re-download would fail loudly, so only the
+	# identity comparison may answer the second run.
+	rm -f "$TARBALL"
+	run env LIB_DIR="$LIB_DIR" install-tool --update mytool gh:acme/mytool 'mytool-.*-{OS}-{ARCH}\.tar\.gz$'
+	[ "$status" -eq 0 ]
+	case "$output" in
+	*"already latest"*) ;;
+	*) return 1 ;;
+	esac
 }

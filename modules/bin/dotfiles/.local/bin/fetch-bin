@@ -29,28 +29,14 @@ trap 'rm -rf "${TMP_DIR}"' EXIT
 echo ":: Resolving $SOURCE..."
 URL=$(fetch_resolve_url "$SOURCE" "$PATTERN")
 
-echo ":: Downloading $URL..."
-fetch_download "$URL" "${TMP_DIR}/download"
+# Name the archive from the URL actually served — a generic basename
+# ("latest" from dl.filippo.io) hides the real asset name behind a
+# redirect — and download straight to that name: no rename step.
+FILE_NAME=$(fetch_url_name "$URL")
 
-# Name the archive. The requested basename wins when it already looks like
-# a file; a generic one ("latest" from dl.filippo.io) hides the real asset
-# name behind a redirect, so probe once and follow the whole chain — a
-# single hop is not enough on multi-hop CDNs (matching install-tool).
-FILE_NAME=$(basename "${URL%%\?*}")
-case "$FILE_NAME" in
-*.tar.gz | *.tgz | *.tar.xz | *.tar.zst | *.tar.bz2 | *.zip | *.bz2 | *.gz) ;;
-*)
-	_redirect=$(curl -fsSIL -o /dev/null -w '%{url_effective}' "$URL" 2>/dev/null || true)
-	_candidate=$(basename "${_redirect%%\?*}")
-	case "$_candidate" in
-	*.tar.gz | *.tgz | *.tar.xz | *.tar.zst | *.tar.bz2 | *.zip | *.bz2 | *.gz)
-		FILE_NAME="$_candidate"
-		;;
-	esac
-	;;
-esac
+echo ":: Downloading $URL..."
 ARCHIVE="${TMP_DIR}/${FILE_NAME}"
-mv -f "${TMP_DIR}/download" "$ARCHIVE"
+fetch_download "$URL" "$ARCHIVE"
 
 EXTRACT_DIR="${TMP_DIR}/extracted"
 
@@ -69,35 +55,30 @@ if [ -z "$BIN_NAME" ]; then
 	esac
 fi
 
-FOUND_BIN=""
-
-# 1. Prefer an exact name match anywhere in the archive.
+# Candidate selection, most specific first: an exact name match anywhere
+# in the archive wins (first in sort order when several share the name);
+# otherwise the archive must offer exactly one candidate — an executable
+# file if the archive marks any, else its only regular file. Anything
+# ambiguous fails loudly with the candidate list.
+CANDIDATES=""
 if [ -n "$BIN_NAME" ]; then
-	FOUND_BIN=$(find "$EXTRACT_DIR" -type f -name "$BIN_NAME" | LC_ALL=C sort | head -n 1)
+	CANDIDATES=$(find "$EXTRACT_DIR" -type f -name "$BIN_NAME" | LC_ALL=C sort | head -n 1)
+fi
+[ -n "$CANDIDATES" ] || CANDIDATES=$(find "$EXTRACT_DIR" -type f -perm -u+x | LC_ALL=C sort)
+[ -n "$CANDIDATES" ] || CANDIDATES=$(find "$EXTRACT_DIR" -type f | LC_ALL=C sort)
+
+if [ -z "$CANDIDATES" ]; then
+	echo "fetch-bin: no regular files found in archive" >&2
+	exit 1
 fi
 
-# 2. Otherwise require exactly one candidate: an executable file if the
-#    archive marks any, else the archive's only regular file. Archives with
-#    several plausible files fail loudly with the candidate list.
-if [ -z "$FOUND_BIN" ]; then
-	CANDIDATES=$(find "$EXTRACT_DIR" -type f -perm -u+x | LC_ALL=C sort)
-	[ -n "$CANDIDATES" ] || CANDIDATES=$(find "$EXTRACT_DIR" -type f | LC_ALL=C sort)
-
-	if [ -z "$CANDIDATES" ]; then
-		echo "fetch-bin: no regular files found in archive" >&2
-		exit 1
-	fi
-
-	COUNT=$(printf '%s\n' "$CANDIDATES" | grep -c .)
-
-	if [ "$COUNT" -eq 1 ]; then
-		FOUND_BIN=$CANDIDATES
-	else
-		echo "fetch-bin: ambiguous archive; specify [binary-name] explicitly:" >&2
-		printf '%s\n' "$CANDIDATES" | sed 's/^/  /' >&2
-		exit 1
-	fi
+COUNT=$(printf '%s\n' "$CANDIDATES" | grep -c .)
+if [ "$COUNT" -ne 1 ]; then
+	echo "fetch-bin: ambiguous archive; specify [binary-name] explicitly:" >&2
+	printf '%s\n' "$CANDIDATES" | sed 's/^/  /' >&2
+	exit 1
 fi
+FOUND_BIN=$CANDIDATES
 
 # Install to destination. An explicit [dest-path] may name the file
 # itself, so only its parent is created; the default names the
@@ -105,7 +86,7 @@ fi
 # never gets a regular file called "bin" where the directory
 # should be.
 if [ -n "${4:-}" ]; then
-	mkdir -p "$(dirname "$4")"
+	mkdir -p "$(dirname "$DEST_PATH")"
 else
 	mkdir -p "$DEST_PATH"
 fi

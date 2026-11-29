@@ -23,8 +23,8 @@ if [ -e "$bin" ] || [ -L "$bin" ]; then
 	rm -f "$bin"
 	rm -rf "$state"
 	echo "✓ removed $bin"
-elif command -v "$name" >/dev/null 2>&1; then
-	echo "✓ $name provided by the host ($(command -v "$name")); nothing to remove"
+elif where=$(command -v "$name" 2>/dev/null); then
+	echo "✓ $name provided by the host ($where); nothing to remove"
 else
 	echo "✓ $name not installed"
 fi
