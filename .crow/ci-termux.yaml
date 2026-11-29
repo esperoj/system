@@ -24,7 +24,7 @@ cache:
 steps:
   "Termux (phone profile)":
     image: *termux_image
-    entrypoint: ["/system/bin/sh", "-c"]
+    entrypoint: ["/system/bin/sh"]
     commands:
       - |
         set -e
