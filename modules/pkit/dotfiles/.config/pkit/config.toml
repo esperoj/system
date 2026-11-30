@@ -6,7 +6,6 @@ host = "wb.esperoj.eu.org"
 worker_proxy = "https://sjc-proxy.esperoj.workers.dev/?url="
 
 [http]
-
 downloader = "auto"
 
 [http.hosts]
