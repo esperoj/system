@@ -46,6 +46,8 @@ Foundations: POSIX sh, GNU Make, Git, plain text, GNU Stow (~--no-folding~), sta
 
 Avoided: configuration frameworks, dotfile DSLs, state daemons, formats needing special tooling.
 
+Scope follows the same rule: a tool that is general to the system lives in the system's ~bin~ module, and a project keeps only what is specific to it. ~batch-run~ graduated from pkit's ~scripts/~ to ~modules/bin~ for exactly that reason — one plain-text loop, one install, every project.
+
 ** Axiom 2 — Anti-Complexity
 
 · No external state database. State is the filesystem plus make's in-memory DAG.
@@ -64,7 +66,7 @@ Avoided: configuration frameworks, dotfile DSLs, state daemons, formats needing 
 
 · Shell startup performs zero work: no compilation, no network, no linking.
 · An unchanged package set re-runs in milliseconds (~0.2s measured for a full ~make base~).
-· Core CLIs (~dot~, ~vault~, ~sync~, ~install-sys-pkg~, ~install-tool~, ~fetch-bin~) run standalone once ~make base~ installed them; Make is orchestration, not a runtime dependency.
+· Core CLIs (~dot~, ~vault~, ~sync~, ~batch-run~, ~install-sys-pkg~, ~install-tool~, ~fetch-bin~) run standalone once ~make base~ installed them; Make is orchestration, not a runtime dependency.
 
 · Architecture
 
@@ -245,6 +247,80 @@ dot prune
 dot ls
 #+end_src
 
+· General workflow CLIs (~batch-run~)
+
+The ~bin~ module is where a tool goes when it is general to the system rather than to one project. ~batch-run~ is the clearest case: it started in pkit's ~scripts/~, but the same loop serves archive sweeps, rclone copies, and any other stream of items. It now lives at ~modules/bin/dotfiles/.local/bin/batch-run~, stowed to =~/.local/bin= by ~make base~, so every project and every node gets one copy.
+
+#+begin_src sh
+producer | batch-run [OPTIONS] -- COMMAND...
+#+end_src
+
+Runs COMMAND once per stdin item through GNU ~parallel~, recording every job in a persistent joblog. Items are NUL-separated when the stream carries NUL bytes (~find -print0~) or one per line. The command may use parallel's replacement strings: ~{}~ (item), ~{/}~ (basename), ~{//}~ (dirname), ~{.}~, ~{/.}~.
+
+Options: ~--log FILE~ (default: ~logs/batch-<hash>.tsv~, derived from the command words — same command, same log), ~--jobs N~ (default 4), ~--delay SECS~, ~--shard N[/M]~, ~--fresh~ (discard the joblog, start over), ~-h~.
+
+#+begin_src sh
+find manga/ -name '*.cbz' -print0 |
+  batch-run --log logs/fix-2026-10.tsv -- 'pkit archive fix {//}'
+
+# a month of captures to an rclone remote (ia:, s3:, gdrive: ...)
+find 2026-10/ -type f -print0 |
+  batch-run -- 'rclone copyto {} ia:me/2026-10/{/}'
+#+end_src
+
+Output is tagged per job and printed live; a summary goes to stderr. Exit status: 0 when every job of this run succeeded, 1 when any failed, 2 for usage errors or missing tools.
+
+Without ~--log~, batch-run derives one: ~logs/batch-<16 hex>.tsv~, the hash of the command words. Same command, same log — a rerun resumes where the last one stopped and retries its failures; a different command gets its own log and never collides. Pass ~--log~ explicitly when a batch needs a time-scoped name (~logs/copy-2026-10.tsv~), when two commands share one item set, or when running the same command from several directories (each derives its own ~./logs~). Run one batch at a time per command: the default log is a resume record, not a lock.
+
+** Sharding — a slice a day
+
+~--shard N[/M]~ runs only every M-th item, chosen by ~cksum(item) % M~: the same item lands in the same shard on every run, whatever the order, and the M shards of a stream cover it exactly once. A bare N means N/31 — one daily slice of a monthly cycle:
+
+#+begin_src sh
+# verify 1/31 of the archive every day, gentle with the Wayback rate limit
+pkit archive find ~/manga | batch-run --shard "$(date +%-d)" --delay 5 \
+  --log logs/verify-$(date +%Y-%m).tsv -- 'pkit archive verify {}'
+#+end_src
+
+Shards of one command share its default log: each shard only ever submits its own items, and jobs finished by other shards are simply never re-run.
+
+** Job-log lifecycle
+
+One joblog per batch — at an explicit path, or the command-derived default — is the whole system. The log is a plain TSV file, not a database: inspectable with ~tail~, disposable when finished.
+
+- *Resume*: re-running the same command with the same ~--log~ skips items that succeeded and retries the failed ones (parallel's ~--resume-failed~). An interrupted batch (Ctrl-C, crash, reboot) resumes the same way: completed jobs are already in the log and are skipped.
+- *Retry*: nothing extra to do — failures are simply re-run on the next invocation. The summary names every failed job.
+- *Archive or clean up*: only after a run reports ~0 failed~:
+
+#+begin_src sh
+mkdir -p logs/done
+mv logs/copy-2026-10.tsv logs/done/     # the batch is finished; start November fresh
+#+end_src
+
+Deleting a log with unfinished work re-runs those items — never destroys data, only time.
+
+- *Watch progress*: job output streams by live; ~tail -f LOG~ shows the raw joblog (tab-separated: seq, host, start, runtime, exitval, ...).
+
+The log keys on the items, not the command: the default log name is the hash of the command words, so the mapping happens by itself; a log keyed differently (an explicit ~--log~ shared by several commands) wants a ~--fresh~ when the command changes.
+
+** find + batch-run — the composable workflow
+
+~pkit archive find~ selects record ids (~--location~, ~--days~, ~--sort~, ~--limit~; or a tree's ids), ~pkit archive verify~ checks one id or tree, and ~batch-run~ provides the resumable parallel loop. Combined:
+
+#+begin_src sh
+# every record with a wayback capture older than 32 days: re-verify it
+pkit archive find --location wayback: --days 32 |
+  batch-run --delay 5 -- 'pkit archive verify {} wayback:'
+
+# only what some remote holds
+pkit archive find --location ia: | batch-run -- 'pkit archive verify {}'
+
+# the newest 20 records
+pkit archive find --sort -updated_at --limit 20 | batch-run -- 'pkit archive verify {}'
+#+end_src
+
+No hardcoded verify workflows: a sweep is find's filters plus batch-run's ~--shard~/~--delay~, tuned per month. ~batch-run~ needs GNU ~parallel~ (and perl); ~base~ installs it.
+
 · Sovereign vault
 
 Private configuration, SSH keys, credentials, and machine-specific secrets live in an unencrypted Git repository at =~/.vault/=, mirroring the module layout of the system repo (~ssh/~, ~git/~, ~rclone/~, ~base/~, …). At rest protected by filesystem permissions (0700 dirs, 0600/0700 files, clamped on every apply/sync) and the disk/host itself; in transit by age encryption (the seed) or SSH (git push/pull).
@@ -310,7 +386,7 @@ This is why ~docker-base~ (and any profile) is secret-optional: in a disposable 
 ├── .crow/publish.yaml         # codefloe image publish
 ├── modules/
 │   ├── base/                  # core profile: the tools layer
-│   ├── bin/                   # dot, vault, sync, install-sys-pkg, install-tool, fetch-bin, completion, ...
+│   ├── bin/                   # dot, vault, sync, batch-run, install-sys-pkg, install-tool, fetch-bin, completion, ...
 │   ├── lib/                   # lib.sh (single shared shell library)
 │   ├── vault/                 # secrets layer (VAULT_MODULES default lives here)
 │   ├── crontab/ desktop/ dev/ docker-base/ env/ fcitx/
@@ -557,7 +633,7 @@ A new warning is fixed, or it joins this list with a justification. Silence is n
 
 ** The test suite
 
-~make test~ runs two suites over the repository. bats covers the module contract (every module has its guarded makefile, and every goal plus both ~-update~ / ~-uninstall~ verbs parses through the goal-driven inclusion) and the behaviour of the CLIs — ~dot~ against a real stow in a sandbox HOME, ~vault~ against git, the privilege and PATH rules of the installers, lib.sh's engines behind a mocked ~uname~, the completion CLI behind mocked tools, the repo-sync CLI ~sync~ against sandbox git repos, the shell module's ~.profile~ sourcing every user completion into interactive bash. ERT (~make test-emacs~) covers the Emacs configuration: the loader stays thin, the optional packages stay unloaded, the documented bindings exist, the package network entry points are never called during startup, and the venv/fold commands behave. Every test is hermetic: a disposable HOME, PATH mocks, no network — and hermetic includes the login shell the suite runs from: the sandbox drops the environment this very system exports (~VAULT_ROOT~ from base.env, the ~SMTP_*~ / ~MAIL_*~ mail settings, the ~SYNC_*~ overrides) and pins git's config discovery into the disposable HOME (~GIT_CONFIG_GLOBAL~, ~GIT_CONFIG_SYSTEM=/dev/null~, ~GIT_TERMINAL_PROMPT=0~), so a commissioned shell cannot point a test at the real vault, send a real notification, or inherit a real gpgsign, and the sync suite pins the cron behaviour (~SYNC_INTERACTIVE=0~ in its setup, the interactive tests override it per command), so the terminal the suite is launched from can never reach the watch-repo prompt. The runners are the tools ~make dev~ guarantees on every node the dev module runs on; CI pins bats-core 1.14.0 beside ~make lint~ and installs ~emacs-nox~ for the ERT suite. The suite already paid for itself once: parsing every module goal at once exposed a double read of vault.mk — the include-once guard now lives inside ~include-module~.
+~make test~ runs two suites over the repository. bats covers the module contract (every module has its guarded makefile, and every goal plus both ~-update~ / ~-uninstall~ verbs parses through the goal-driven inclusion) and the behaviour of the CLIs — ~dot~ against a real stow in a sandbox HOME, ~vault~ against git, the privilege and PATH rules of the installers, lib.sh's engines behind a mocked ~uname~, the completion CLI behind mocked tools, the repo-sync CLI ~sync~ against sandbox git repos, the shell module's ~.profile~ sourcing every user completion into interactive bash, and ~batch-run~'s joblog/resume/retry/shard contract over GNU parallel. ERT (~make test-emacs~) covers the Emacs configuration: the loader stays thin, the optional packages stay unloaded, the documented bindings exist, the package network entry points are never called during startup, and the venv/fold commands behave. Every test is hermetic: a disposable HOME, PATH mocks, no network — and hermetic includes the login shell the suite runs from: the sandbox drops the environment this very system exports (~VAULT_ROOT~ from base.env, the ~SMTP_*~ / ~MAIL_*~ mail settings, the ~SYNC_*~ overrides) and pins git's config discovery into the disposable HOME (~GIT_CONFIG_GLOBAL~, ~GIT_CONFIG_SYSTEM=/dev/null~, ~GIT_TERMINAL_PROMPT=0~), so a commissioned shell cannot point a test at the real vault, send a real notification, or inherit a real gpgsign, and the sync suite pins the cron behaviour (~SYNC_INTERACTIVE=0~ in its setup, the interactive tests override it per command), so the terminal the suite is launched from can never reach the watch-repo prompt. The runners are the tools ~make dev~ guarantees on every node the dev module runs on; CI pins bats-core 1.14.0 beside ~make lint~, installs GNU ~parallel~ for the ~batch-run~ contract, and ~emacs-nox~ for the ERT suite. The suite already paid for itself once: parsing every module goal at once exposed a double read of vault.mk — the include-once guard now lives inside ~include-module~.
 
 · Host support, honestly
 

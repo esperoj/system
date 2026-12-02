@@ -61,7 +61,7 @@ jobs:
         run: |
           mkdir -p "$PWD/.cache/apt/partial"
           sudo apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
-          sudo apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq stow emacs-nox
+          sudo apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq stow parallel emacs-nox
           sudo chown -R "$(id -u):$(id -g)" "$PWD/.cache/apt"
           if [ ! -x "$PWD/.cache/bats/bin/bats" ]; then
             mkdir -p "$PWD/.cache/bats"
