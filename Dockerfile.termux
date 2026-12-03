@@ -1,7 +1,7 @@
 ARG REGISTRY_PROXY=""
 ARG TERMUX_IMAGE=termux/termux-docker
 
-FROM ${REGISTRY_PROXY}/docker.io/${TERMUX_IMAGE}
+FROM ${REGISTRY_PROXY}${TERMUX_IMAGE}
 
 # One Termux image, two profiles: termux-base (the tools layer) and
 # termux-dev (base + the CLI toolchain). The build arg selects the
