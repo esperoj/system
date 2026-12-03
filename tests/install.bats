@@ -38,6 +38,46 @@ load 'test_helper'
 	esac
 }
 
+@test "install-sys-pkg: termux pins the mirror before its first apt run" {
+	sandbox
+	mocks
+	mock_termux
+	# $MOCKS exists, so lib.sh's OS engine answers Termux.
+	export TERMUX_ROOT="$MOCKS"
+	export PREFIX="$HOME/prefix"
+	mkdir -p "$PREFIX/etc/apt"
+	# The mock fails the moment apt runs before the pin: the mirror's
+	# whole point is that the commissioning downloads ride it.
+	cat >"$MOCKS/apt-get" <<'EOF'
+#!/bin/sh
+# test mock: apt runs only after the sources.list pin
+[ -s "$PREFIX/etc/apt/sources.list" ] || {
+	echo "apt-get ran before the mirror pin" >&2
+	exit 1
+}
+echo "apt-get $*"
+EOF
+	chmod +x "$MOCKS/apt-get"
+	export TERMUX_MIRROR=https://mirror.example/termux
+	run env LIB_DIR="$LIB_DIR" install-sys-pkg ripgrep
+	[ "$status" -eq 0 ]
+	[ "$(cat "$PREFIX/etc/apt/sources.list")" = "deb https://mirror.example/termux stable main" ]
+}
+
+@test "install-sys-pkg: termux without an override pins the phone's Asia mirror" {
+	sandbox
+	mocks
+	mock_termux
+	export TERMUX_ROOT="$MOCKS"
+	export PREFIX="$HOME/prefix"
+	mkdir -p "$PREFIX/etc/apt"
+	printf '#!/bin/sh\necho "apt-get $*"\n' >"$MOCKS/apt-get"
+	chmod +x "$MOCKS/apt-get"
+	run env -u TERMUX_MIRROR LIB_DIR="$LIB_DIR" install-sys-pkg ripgrep
+	[ "$status" -eq 0 ]
+	[ "$(cat "$PREFIX/etc/apt/sources.list")" = "deb https://mirrors.nguyenhoang.cloud/termux/termux-main stable main" ]
+}
+
 @test "install-sys-pkg: an empty package set is a silent no-op" {
 	sandbox
 	run env COMMON_PKGS="" DEBIAN_PKGS="" TERMUX_PKGS="" ALPINE_PKGS="" FREEBSD_PKGS="" \

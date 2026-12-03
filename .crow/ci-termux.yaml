@@ -94,6 +94,9 @@ steps:
         # survive the outer shell is single-quoted; the workspace path
         # arrives as $1, never interpolated. HOME, PREFIX, PATH and
         # TMPDIR are re-pinned inside it, so `~` can never resolve to `/`.
+        # The mirror is the CI one, not the phone's Asia default: the
+        # termux CDN crawls from the agents, and install-sys-pkg honours
+        # TERMUX_MIRROR before its first apt update.
         printf '%s\n' \
           '#!/bin/sh' \
           'set -eu' \
@@ -105,6 +108,7 @@ steps:
           'printf "Dir::Cache::archives \"%s\";\n" "$WS/.cache/apt" > "$WS/.cache/apt/apt.conf"' \
           'export APT_CONFIG="$WS/.cache/apt/apt.conf"' \
           'cd "$HOME/projects/system"' \
+          'export TERMUX_MIRROR=https://mirror.mwt.me/termux/main' \
           './bootstrap termux-dev' \
           'make termux-dev' \
           'export PATH="$HOME/.local/bin:$PATH"' \

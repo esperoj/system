@@ -163,6 +163,30 @@ profiles_list() {
 	[ "$mk_list" = "$readme_list" ]
 }
 
+@test "the pkit module declares the python runtime its install runs through" {
+	# pkit's upstream Makefile drives its install with pipx (PIPX ?=
+	# pipx); CI failed at `make install` (pipx: No such file or
+	# directory) everywhere the old "git and make only" claim met a host
+	# without it. The contract: a package where the distro ships one,
+	# python + pip on Termux (no pipx package there), and the install
+	# script's user-local pipx fallback carrying the rest.
+	grep -q 'DEBIAN_PKGS += pipx' "$REPO_ROOT/modules/pkit/pkit.mk"
+	grep -q 'TERMUX_PKGS += python python-pip' "$REPO_ROOT/modules/pkit/pkit.mk"
+	grep -q 'pip install --user pipx' "$REPO_ROOT/modules/pkit/install"
+}
+
+@test "the termux mirror policy lives in install-sys-pkg, before its first apt" {
+	# One place writes sources.list, and it is the one every termux
+	# package install flows through -- pinned before apt update, so the
+	# commissioning downloads ride the mirror (CI measured minutes per
+	# package through the default CDN). termux-base.mk only points here.
+	grep -q 'TERMUX_MIRROR' "$REPO_ROOT/modules/bin/dotfiles/.local/bin/install-sys-pkg"
+	if grep -q 'sources.list' "$REPO_ROOT/modules/termux-base/termux-base.mk"; then
+		echo "termux-base.mk still writes sources.list; install-sys-pkg owns the pin"
+		return 1
+	fi
+}
+
 @test "the dev module guarantees the test toolchain it declares" {
 	grep -q 'bats' "$REPO_ROOT/modules/dev/dev.mk"
 	grep -q 'shellcheck' "$REPO_ROOT/modules/dev/dev.mk"

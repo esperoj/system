@@ -9,6 +9,11 @@ FROM ${REGISTRY_PROXY}docker.io/${TERMUX_IMAGE}
 ARG PROFILE=termux-base
 ARG MACHINE_TYPE=termux
 
+# The CI mirror, not the phone's: this image is built (and usually run)
+# far from the Asia mirror a real device needs, so its package installs
+# ride mwt's mirror through the TERMUX_MIRROR override install-sys-pkg
+# honours — the same `docker run -e TERMUX_MIRROR=...` a container node
+# closer to another mirror would set itself.
 ENV ANDROID_DATA=/data \
     ANDROID_ROOT=/system \
     HOME=/data/data/com.termux/files/home \
@@ -18,7 +23,8 @@ ENV ANDROID_DATA=/data \
     LANG=en_US.UTF-8 \
     TZ=UTC \
     TERM=xterm \
-    MACHINE_TYPE=${MACHINE_TYPE}
+    MACHINE_TYPE=${MACHINE_TYPE} \
+    TERMUX_MIRROR=https://mirror.mwt.me/termux/main
 
 # termux-docker has no Android property service: its toybox ships no
 # getprop applet, so the wrapper at $PREFIX/bin/getprop execs a

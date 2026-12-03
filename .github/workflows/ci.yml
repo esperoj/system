@@ -120,8 +120,11 @@ jobs:
         run: |
           mkdir -p "$PWD/.cache/apt/partial"
           apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
+          # pipx rides the host list because pubnix-dev includes pkit:
+          # the pubnix identity skips the sys-pkgs barrier, so this list
+          # is where the module's pipx declaration lands on a shared host.
           apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq --no-install-recommends \
-            git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron parallel
+            git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron parallel pipx
           chmod -R a+rX "$PWD/.cache/apt"
       - uses: actions/checkout@main
         with:
@@ -203,6 +206,11 @@ jobs:
                 mkdir -p ~/projects/system
                 cp -a /src/. ~/projects/system/
                 cd ~/projects/system
+                # login sanitises the environment, so the CI mirror is
+                # set here rather than through docker -e: the termux
+                # default CDN crawls from the runners, and install-sys-pkg
+                # honours TERMUX_MIRROR before its first apt update.
+                export TERMUX_MIRROR=https://mirror.mwt.me/termux/main
                 ./bootstrap termux-dev
                 make termux-dev
                 export PATH=\"\$HOME/.local/bin:\$PATH\"
@@ -283,8 +291,12 @@ jobs:
         run: |
           mkdir -p "$PWD/.cache/apt/partial"
           apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
+          # pipx rides the host list for the pubnix identities in the
+          # matrix: their MACHINE_TYPE skips the sys-pkgs barrier, so
+          # this list is where pkit's pipx declaration lands; the base
+          # and container identities install it through sudo anyway.
           apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq --no-install-recommends \
-            git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron parallel
+            git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron parallel pipx
           chmod -R a+rX "$PWD/.cache/apt"
       - uses: actions/checkout@main
         with:
@@ -302,12 +314,16 @@ jobs:
           done
           git -C "$upstream" add -A
           git -C "$upstream" -c user.email=ci@vault -c user.name="ci vault" commit -qm "fake vault"
-          chmod -R a+rX "$upstream"
           # An unprivileged user per profile, so every commissioning runs
           # rootless or through sudo exactly as a real node would: the
           # pubnix identities take the loud skip, the container and base
           # identities install through the sudo the host provides.
           useradd -m tester
+          # The fake vault belongs to the user who commissions it: git's
+          # dubious-ownership guard rejects a repository owned by another
+          # uid (the root that created it above), even world-readable, so
+          # the tree is handed to tester before vault init clones it.
+          chown -R tester:tester "$upstream"
           printf '%s\n' 'tester ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/tester
           chmod 0440 /etc/sudoers.d/tester
           chown -R tester:tester "$PWD"

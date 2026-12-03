@@ -42,7 +42,10 @@ steps:
       - export APT_CACHE="$CI_WORKSPACE/.cache/apt"
       - mkdir -p "$APT_CACHE/partial"
       - apt-get -o Dir::Cache::archives="$APT_CACHE" update -qq
-      - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron parallel
+      # pipx rides the host list because pubnix-dev includes pkit: the
+      # pubnix identity skips the sys-pkgs barrier, so this list is
+      # where the module's pipx declaration lands on a shared host.
+      - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron parallel pipx
       - useradd -m tester
       - chown -R tester:tester "$CI_WORKSPACE"
       - |

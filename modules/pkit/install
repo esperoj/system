@@ -6,9 +6,20 @@
 # the pkit-gui module is the one that sets EXTRA=gui. The extra runs on
 # an existing clone too, so a node commissioned plain can gain the gui
 # later without re-cloning.
+#
+# pkit's Makefile drives its install through pipx (PIPX ?= pipx), so a
+# pipx on PATH is this module's to guarantee before `make install` runs:
+# the sys-pkgs lists carry it where a package exists (Debian) and carry
+# python + pip on Termux, where no pipx package exists -- pipx then
+# lands here, user-locally, the same fallback shape stow and bats use.
 set -eu
 
 dir="$HOME/projects/pkit"
+
+if ! command -v pipx >/dev/null 2>&1; then
+	echo ":: pipx not on PATH; installing it user-locally through pip..."
+	python3 -m pip install --user pipx
+fi
 
 if [ ! -d "$dir" ]; then
 	echo "Installing pkit..."

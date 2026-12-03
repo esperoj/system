@@ -373,7 +373,31 @@ design to reduce those daily friction of syncing and backup. i currently ran .lo
   test rejects any future hardcoded architecture in an install pattern,
   and README documents the runner variables, GHCR tags and the multi-arch
   image contract.
-* WAITING Go to my crow and github actions to see issues in log
+* DONE Go to my crow and github actions to see issues in log
+  The logs told four stories, and each has its fix. (1) =pkit= failed at
+  =make install= (=pipx: No such file or directory=, Error 127 -> 2) in
+  every profile that carries it without the dev toolchain --
+  container-base, pubnix-base, termux-base, and every image or publish
+  built from them: the module's "needs only git and make" claim was
+  never true of upstream's Makefile, which drives the install through
+  pipx (=PIPX ?= pipx=). =pkit.mk= now declares the runtime -- pipx
+  where Debian packages it, python + pip on Termux (no pipx package
+  there) -- and =pkit/install= drops pipx into =~/.local= through pip
+  before the first =make install=, the stow/bats fallback shape; the
+  pubnix CI host lists carry pipx too, because the pubnix identity's
+  sys-pkgs skip is exactly where a shared host's provision must land.
+  (2) The fake vault in the vault jobs tripped git's dubious-ownership
+  guard (=fatal: detected dubious ownership in repository at
+  /tmp/fake-vault/.git=, exit 128) on both CIs: the fixtures are now
+  chowned to the commissioning user instead of merely world-readable.
+  (3) Every job printed =completion: rclone: generator failed; no
+  completion written= -- rclone's =completion bash= writes the file it
+  is given or dies on =/etc/bash_completion.d=, it never prints to
+  stdout, so the emitter now passes the destination as the argument.
+  (4) The termux builds crawled on the default CDN (one 4.5 MB git deb
+  took three and a half minutes; the arm64 image and publish jobs were
+  canceled at the ten-minute mark) -- that one is the mirror TODO
+  below, closed with it.
 * DONE pkit: dev-free, in every profile base, gui as its own module
   =pkit= no longer pulls the =dev= toolchain: its one declared dependency
   is =git= (the clone, and the push setup-remotes configures), so a phone
@@ -441,5 +465,19 @@ design to reduce those daily friction of syncing and backup. i currently ran .lo
   the contract and suggests node names fitting the sovereign-computing
   idea: =keep= (desktop), =squire= / =page= (phones), =embassy= /
   =consulate= (pubnixes), =camp= (containers).
-* TODO Use different mirror for termux
-https://mirror.mwt.me/termux/main for all container in ci for example, but https://mirrors.nguyenhoang.cloud/termux/termux-main for termux since my phone need asia mirror
+* DONE Use different mirror for termux
+  install-sys-pkg's termux arm now pins the mirror before its first
+  apt update -- the one place every termux package install flows
+  through, so the commissioning downloads themselves ride it, which
+  the old =termux-base-pre= (pinned after sys-pkgs, a no-op against
+  the image default) could never do; the target is gone and
+  =termux-base.mk= points at the policy. =TERMUX_MIRROR= defaults to
+  the Asia mirror the phone needs
+  (https://mirrors.nguyenhoang.cloud/termux/termux-main) and is
+  environment-overridable, the same explicit-env-first contract as
+  =MACHINE_TYPE= and =NODE_NAME=: the CI containers -- GitHub's
+  termux job, Crow's ci-termux, the termux Dockerfile (whose ENV bakes
+  the CI mirror into the image) -- export
+  https://mirror.mwt.me/termux/main instead. Tests pin the write (the
+  override and the Asia default) and that apt never runs before it;
+  the module test pins where the policy lives.

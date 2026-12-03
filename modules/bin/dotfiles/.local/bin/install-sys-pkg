@@ -73,6 +73,17 @@ debian)
 	$SUDO apt-get install -y --no-install-recommends --no-install-suggests $PKGS
 	;;
 termux)
+	# The mirror is policy, not accident: Termux's default CDN
+	# (packages-cf.termux.dev) is slow enough from half the world
+	# that CI downloads measured minutes per package, so the system
+	# pins one before apt ever runs. The default is the Asia mirror
+	# the phone needs; any node closer to another mirror (CI
+	# containers run on one) exports TERMUX_MIRROR and wins — the
+	# same explicit-env-first contract MACHINE_TYPE and NODE_NAME
+	# follow. Pinning here, before the update, is what makes the
+	# commissioning downloads themselves ride the mirror.
+	TERMUX_MIRROR="${TERMUX_MIRROR:-https://mirrors.nguyenhoang.cloud/termux/termux-main}"
+	echo "deb $TERMUX_MIRROR stable main" >"${PREFIX:?}/etc/apt/sources.list"
 	apt-get update -qq
 	# shellcheck disable=SC2086
 	apt-get install -y --no-install-recommends --no-install-suggests $PKGS

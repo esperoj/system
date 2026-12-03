@@ -20,11 +20,14 @@ COMP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions"
 
 # emit <cmd> <path>: write the completion script to path; fails loud
 # when the tool cannot emit it (the caller downgrades that to a warning).
+# rclone takes the destination as its own argument — without one it
+# writes /etc/bash_completion.d and fails without root — while restic
+# and the git fetch below write the file they are handed.
 emit() {
 	cmd="$1"
 	dest="$2"
 	case "$cmd" in
-	rclone) rclone completion bash >"$dest" ;;
+	rclone) rclone completion bash "$dest" ;;
 	restic) restic generate --bash-completion "$dest" ;;
 	git)
 		ver=$(git --version | sed -n 's/^git version \([0-9][0-9.]*\).*/\1/p')
