@@ -115,7 +115,7 @@ TERMUX_DEV_MODULES  := termux-base dev
 DESKTOP_MODULES := base pkit pkit-gui restic dev anki keepassxc firefox emacs xclip wireproxy fcitx
 #+end_src
 
-The old ~pubnix~ goal remains an alias for ~pubnix-dev~ — the profile it used to describe. The container images follow the same split: ~system:base~ / ~system:dev~ for Debian, ~system:termux~ / ~system:termux-dev~ for Termux. ~pkit~ rides in every profile base (it needs git for the clone and pipx for the install — a Python runtime, not the dev toolchain: pipx as a package where the distro ships one, python + pip carrying a user-local pipx on Termux — so a phone on ~termux-base~ gets it); its gui extras are a separate ~pkit-gui~ module, included only where a display exists (termux, desktop).
+The old ~pubnix~ goal remains an alias for ~pubnix-dev~ — the profile it used to describe. The container images follow the same split: ~system:base~ / ~system:dev~ for Debian, ~system:termux~ / ~system:termux-dev~ for Termux. ~pkit~ rides in every profile base (it needs git for the clone and pipx for the install — a Python runtime, not the dev toolchain: pipx as a package where the distro ships one, python + pip carrying a user-local pipx on Termux, and ensurepip's wheels besides (pipx's shared venv seeds its pip from that wheel; Termux ships it as a recommends-only subpackage, which the explicit-only package installs strip) — so a phone on ~termux-base~ gets it); its gui extras are a separate ~pkit-gui~ module, included only where a display exists (termux, desktop).
 
 Make expands prerequisites lazily, so ~$(BASE_MODULES)~ at rule time is exactly what was included. Nothing listed twice.
 

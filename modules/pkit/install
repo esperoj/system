@@ -10,8 +10,13 @@
 # pkit's Makefile drives its install through pipx (PIPX ?= pipx), so a
 # pipx on PATH is this module's to guarantee before `make install` runs:
 # the sys-pkgs lists carry it where a package exists (Debian) and carry
-# python + pip on Termux, where no pipx package exists -- pipx then
-# lands here, user-locally, the same fallback shape stow and bats use.
+# python, pip and ensurepip's wheels on Termux, where no pipx package
+# exists -- pipx then lands here, user-locally, the same fallback shape
+# stow and bats use. (The wheels matter after pipx lands: its
+# shared-venv bootstrap seeds pip through `python -m ensurepip` when no
+# bundled wheel is around to install pip straight from, and a Termux
+# python without the wheel package dies at exactly that line -- which
+# is why the wheel subpackage rides TERMUX_PKGS, not a recommends.)
 set -eu
 
 dir="$HOME/projects/pkit"

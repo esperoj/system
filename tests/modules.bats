@@ -170,8 +170,18 @@ profiles_list() {
 	# without it. The contract: a package where the distro ships one,
 	# python + pip on Termux (no pipx package there), and the install
 	# script's user-local pipx fallback carrying the rest.
+	#
+	# The second CI round failed one layer deeper, and the declaration
+	# grew with it: pipx reached its shared-venv bootstrap and died at
+	# `python -m ensurepip` (FileNotFoundError, the bundled pip wheel),
+	# because Termux builds python --without-ensurepip and ships the
+	# wheels as a recommends-only subpackage -- one the explicit-only
+	# package policy strips, exactly as it would strip python-pip were
+	# it not declared. The wheels are therefore part of the contract:
+	# with them pipx installs pip straight from the wheel and never
+	# calls ensurepip.
 	grep -q 'DEBIAN_PKGS += pipx' "$REPO_ROOT/modules/pkit/pkit.mk"
-	grep -q 'TERMUX_PKGS += python python-pip' "$REPO_ROOT/modules/pkit/pkit.mk"
+	grep -q 'TERMUX_PKGS += python python-pip python-ensurepip-wheels' "$REPO_ROOT/modules/pkit/pkit.mk"
 	grep -q 'pip install --user pipx' "$REPO_ROOT/modules/pkit/install"
 }
 
