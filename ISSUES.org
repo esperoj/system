@@ -373,3 +373,23 @@ design to reduce those daily friction of syncing and backup. i currently ran .lo
   test rejects any future hardcoded architecture in an install pattern,
   and README documents the runner variables, GHCR tags and the multi-arch
   image contract.
+* WAITING Go to my crow and github actions to see issues in log
+* TODO uodate pkit module to only depend on things it absolutely need not dev since my phone didnt have dev.
+pkit module should be on all profile base like termux, desktop, pubnix, container.
+also make install for pkit project now has EXTRA option
+install with EXTRA=gui make install for example.
+gui on termux, desktop but not on pubnix and container
+how to deal with it should i add pkit-gui module or hardcode in install script which is against my modular approach. find best approach
+* TODO change docker module into container.
+i want consistent rule for profile and machine type now is termux, desktop, pubnix, container. which mean phone profile will be remove.
+make sure env export correct machine type and stuff.
+* TODO Test boostrap all profile with vault too.
+current tests didnt test real vault in ci, create fake vault to test to make sure i csn boostrap those profile with a real encrypted vault
+* TODO Hostname related tool should read from hostname enviroment
+currently we might have restic, notify backuo related scriots etc. that might need hostname. i dont like the default like localhost.
+for now all profile will have profile.env file like phone.env file that already exist that export machine type and for now hostname is export the same macjine type.
+for example notify or sync script ran on pubnix machine type should read hostname var from env which auto source in .profile.
+for now it is like that but in future i will trybways to make machine typenand histname be different. but how? try to implement it too. ways to set hostname and machine type which is related profile but different.
+for now i only have one phone so i can only has hostname being phone but try to design such that i can have another profile for two or more different machinetype like twonphone or two pubnix which will have different setup etc.
+give me name sugfestion for all my current nodes name too. try fit my philosoohy.
+you dont have to do exactly as i say. i give you a sense of goal and what i want. yiu read and try to achieve it. no need to resd my thougjt and example as absolute plan.
