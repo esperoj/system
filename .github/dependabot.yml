@@ -1,0 +1,48 @@
+# Dependabot watches the two dependency surfaces this repo actually has:
+#   - github-actions: the action refs in .github/workflows/. Refs that
+#     track a default branch (@main / @master) are current by
+#     construction, so a bump PR only appears the day one is pinned to
+#     a tag or a SHA again — this entry is the guard for that day.
+#   - docker: the base images behind the ARGs in Dockerfile and
+#     Dockerfile.termux (DEBIAN_VERSION, TERMUX_IMAGE).
+# No other ecosystem applies: the tools the modules install are fetched
+# and version-pinned by the modules themselves, not by any package
+# manifest, so there is nothing for npm/go/pip-style updaters to do.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Ho_Chi_Minh"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+    # One PR for all action bumps, not one per action.
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "09:00"
+      timezone: "Asia/Ho_Chi_Minh"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "docker"
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    groups:
+      images:
+        patterns: ["*"]

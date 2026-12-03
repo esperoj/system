@@ -48,6 +48,12 @@ steps:
       - apt-get -o Dir::Cache::archives="$APT_CACHE" update -qq
       - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends make shellcheck curl ca-certificates
       - |
+        # $shfmt_arch stays unbraced on purpose: Crow's pre-processor
+        # substitutes braced ${...} expressions in commands before the
+        # shell sees them, and an unknown name flattens to empty — the
+        # braced form turned this URL into .../shfmt_v3.8.0_linux_ and
+        # curl died on a 404. Unbraced $VARIABLES pass through
+        # untouched, like $CI_WORKSPACE in the commands above.
         case "$(uname -m)" in
           aarch64 | arm64) shfmt_arch=arm64 ;;
           *) shfmt_arch=amd64 ;;
@@ -55,7 +61,7 @@ steps:
         if [ ! -x "$CI_WORKSPACE/.cache/shfmt/shfmt" ]; then
           mkdir -p "$CI_WORKSPACE/.cache/shfmt"
           curl -fsSLo "$CI_WORKSPACE/.cache/shfmt/shfmt" \
-            "https://github.com/mvdan/sh/releases/download/v3.8.0/shfmt_v3.8.0_linux_${shfmt_arch}"
+            "https://github.com/mvdan/sh/releases/download/v3.8.0/shfmt_v3.8.0_linux_$shfmt_arch"
           chmod 0755 "$CI_WORKSPACE/.cache/shfmt/shfmt"
         fi
       - export PATH="$CI_WORKSPACE/.cache/shfmt:$PATH"
