@@ -42,6 +42,12 @@ mocks() {
 	MOCKS="$(mktemp -d "${TMPDIR:-/tmp}/bats-mocks-XXXXXX")"
 	export MOCKS
 	export PATH="$MOCKS:$PATH"
+	# The suite controls the OS through uname, not the host it runs on. A
+	# real Termux host always has /data/data/com.termux and a termux-info
+	# command, so hide both until mock_termux marks Termux explicitly.
+	export TERMUX_ROOT="$MOCKS/no-termux"
+	printf '#!/bin/sh\nexit 1\n' >"$MOCKS/termux-info"
+	chmod +x "$MOCKS/termux-info"
 }
 
 # mock_uname <sys> <machine>: answer `uname -s` / `uname -m` with fixed

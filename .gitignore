@@ -2,6 +2,7 @@
 .vault/
 backups/
 workspace/
+logs/
 *.age
 vault-seed*
 *.sqlite

@@ -226,6 +226,7 @@ echo mytool' ]
 @test "install-tool: fetches through the gate and records the release identity" {
 	sandbox
 	mocks
+	mock_uname Linux x86_64
 	# A real tarball with one executable, served by the curl mock: the
 	# GitHub API answers with one linux-amd64 asset; downloads copy the
 	# fixed tarball. Covers both parsers: jq where installed, sed elsewhere.
@@ -268,6 +269,7 @@ echo mytool' ]
 @test "install-tool: --update with an unchanged release is a no-download skip" {
 	sandbox
 	mocks
+	mock_uname Linux x86_64
 	mkdir -p "$HOME/src/mytool"
 	printf '#!/bin/sh\necho mytool\n' >"$HOME/src/mytool/mytool"
 	chmod 755 "$HOME/src/mytool/mytool"

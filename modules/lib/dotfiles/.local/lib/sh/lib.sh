@@ -15,7 +15,13 @@ _uname_m=$(uname -m)
 
 case "$_uname_s" in
 Linux)
-	if [ -d /data/data/com.termux ] || command -v termux-info >/dev/null 2>&1; then
+	# TERMUX_ROOT overrides the mount point only so a test (or a chroot)
+	# can hide the host's /data/data/com.termux; production leaves it unset.
+	# termux-info counts only when it runs: a PATH mock that answers
+	# nonzero means "this is not Termux", which lets the suite pin a
+	# plain Linux host even when it is itself running under Termux.
+	if [ -d "${TERMUX_ROOT:-/data/data/com.termux}" ] ||
+		{ command -v termux-info >/dev/null 2>&1 && termux-info >/dev/null 2>&1; }; then
 		OS="android"
 		DISTRO="termux"
 	elif [ -f /etc/alpine-release ]; then
