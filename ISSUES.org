@@ -441,3 +441,5 @@ design to reduce those daily friction of syncing and backup. i currently ran .lo
   the contract and suggests node names fitting the sovereign-computing
   idea: =keep= (desktop), =squire= / =page= (phones), =embassy= /
   =consulate= (pubnixes), =camp= (containers).
+* TODO Use different mirror for termux
+https://mirror.mwt.me/termux/main for all container in ci for example, but https://mirrors.nguyenhoang.cloud/termux/termux-main for termux since my phone need asia mirror
