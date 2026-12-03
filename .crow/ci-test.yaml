@@ -39,7 +39,7 @@ steps:
       - mkdir -p "$APT_CACHE/partial"
       - apt-get -o Dir::Cache::archives="$APT_CACHE" update -qq
       - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends git make curl perl ca-certificates unzip xz-utils bzip2 bsdutils
-      - ./bootstrap docker-dev
+      - ./bootstrap container-dev
       - apt-get install -y -qq --no-install-recommends emacs-nox
       - make test
       # A terminal is the one environment CI never has: bats passes

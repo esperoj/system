@@ -11,11 +11,11 @@ VAULT_DIR     := $(HOME)/.vault
 ifneq ($(filter desktop,$(MACHINE_TYPE)),)
     BACKUP_DIR    := $(HOME)/backups
     WORKSPACE_DIR := $(HOME)/workspace
-else ifneq ($(filter phone termux,$(MACHINE_TYPE)),)
+else ifneq ($(filter termux,$(MACHINE_TYPE)),)
     BACKUP_DIR    := /sdcard/backups
     WORKSPACE_DIR := /sdcard/workspace
 else
-    $(error CRITICAL: Environment variable MACHINE_TYPE must be 'desktop' or 'termux' (phone is an alias))
+    $(error CRITICAL: Environment variable MACHINE_TYPE must be 'desktop' or 'termux' (pubnix and container nodes do not back up))
 endif
 
 # Restic AWS Credentials
@@ -28,7 +28,12 @@ WORKSPACE_RCLONE_REMOTE := workspace:
 BACKUPS_RCLONE_REMOTE   := backups:
 PCLOUD_REMOTE           := pcloud:
 
-export RESTIC_HOST := $(MACHINE_TYPE)
+# The snapshot host is the node, not the machine type: NODE_NAME comes
+# from the profile env files (exported by .profile, which daily sources
+# before this recipe runs) and defaults to MACHINE_TYPE, so two nodes of
+# one type keep separate snapshot histories instead of colliding.
+NODE_NAME ?= $(MACHINE_TYPE)
+export RESTIC_HOST := $(NODE_NAME)
 
 .PHONY: all daily pre-snap sync-workspace sync-backups sync-media snap clean info init-restic resync
 
@@ -79,7 +84,7 @@ ifneq ($(filter desktop,$(MACHINE_TYPE)),)
 #	rclone sync $(HOME)/.config/ppsspp/ $(PCLOUD_REMOTE)ppsspp -v
 	rclone sync $(HOME)/.local/share/azahar-emu $(PCLOUD_REMOTE)azahar-emu/share/azahar-emu -v
 	rclone sync $(HOME)/.config/azahar-emu $(PCLOUD_REMOTE)azahar-emu/config/azahar-emu -v
-else ifneq ($(filter phone termux,$(MACHINE_TYPE)),)
+else ifneq ($(filter termux,$(MACHINE_TYPE)),)
 	@echo "--> Syncing Android DCIM to pcloud..."
 	rclone sync /sdcard/DCIM $(PCLOUD_REMOTE)DCIM -v
 endif

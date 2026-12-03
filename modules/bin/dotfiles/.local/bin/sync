@@ -120,7 +120,7 @@ auto_repo() {
 		fi
 		git add -A || exit 1
 		if [ -n "$(git status --porcelain)" ]; then
-			git commit -m "sync: $(uname -n) $(date '+%F %T')" || exit 1
+			git commit -m "sync: ${NODE_NAME:-$(uname -n)} $(date '+%F %T')" || exit 1
 			echo "sync: $2: committed"
 		fi
 		if ! git rev-parse -q --verify HEAD >/dev/null 2>&1; then
@@ -261,8 +261,9 @@ fi
 if [ "$ATTN" -gt 0 ]; then
 	echo "sync: $ATTN repo(s) need attention:$ATTN_NAMES"
 	if [ "$INTERACTIVE" != 1 ] && [ -n "${SMTP_URL:-}" ] && command -v notify >/dev/null 2>&1; then
-		if ! notify "sync on $(uname -n): $ATTN repo(s) need attention:$ATTN_NAMES" \
-			"Subject: [system] sync on $(uname -n)"; then
+		_node=${NODE_NAME:-$(uname -n)}
+		if ! notify "sync on $_node: $ATTN repo(s) need attention:$ATTN_NAMES" \
+			"Subject: [system] sync on $_node"; then
 			echo "sync: notify failed" >&2
 		fi
 	fi

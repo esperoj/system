@@ -49,7 +49,7 @@ cmd_sync() {
 		cd "$VAULT_ROOT"
 		git add -A
 		if ! git diff --cached --quiet; then
-			git commit -m "vault: $(uname -n) $(date '+%F %T')"
+			git commit -m "vault: ${NODE_NAME:-$(uname -n)} $(date '+%F %T')"
 		fi
 		if [ -n "$(git remote)" ]; then
 			# Pull only once an upstream exists (fresh init has none yet);

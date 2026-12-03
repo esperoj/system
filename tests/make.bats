@@ -19,7 +19,7 @@ load 'test_helper'
 @test "help lists every split profile" {
 	run make -C "$REPO_ROOT" help
 	[ "$status" -eq 0 ]
-	for goal in docker-base docker-dev termux-base termux-dev pubnix-base pubnix-dev; do
+	for goal in container-base container-dev termux-base termux-dev pubnix-base pubnix-dev; do
 		case "$output" in
 		*"$goal"*) ;;
 		*)

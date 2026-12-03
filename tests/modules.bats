@@ -10,8 +10,8 @@ mods_list() {
 }
 
 profiles_list() {
-	printf '%s\n' base desktop phone pubnix pubnix-base pubnix-dev \
-		docker-base docker-dev termux-base termux-dev
+	printf '%s\n' base desktop pubnix pubnix-base pubnix-dev \
+		container-base container-dev termux-base termux-dev
 }
 
 @test "every module has a makefile behind an include guard" {
@@ -59,7 +59,7 @@ profiles_list() {
 }
 
 @test "every split profile keeps its base half dev-free" {
-	for pair in docker pubnix termux; do
+	for pair in container pubnix termux; do
 		upper=$(printf '%s\n' "$pair" | tr 'a-z-' 'A-Z_')
 		list=$(sed -n "s/^${upper}_BASE_MODULES := //p" "$REPO_ROOT/modules/$pair-base/$pair-base.mk")
 		[ -n "$list" ] || {
@@ -73,7 +73,7 @@ profiles_list() {
 }
 
 @test "every dev profile is its base plus the CLI dev module" {
-	for pair in docker pubnix termux; do
+	for pair in container pubnix termux; do
 		upper=$(printf '%s\n' "$pair" | tr 'a-z-' 'A-Z_')
 		list=$(sed -n "s/^${upper}_DEV_MODULES := //p" "$REPO_ROOT/modules/$pair-dev/$pair-dev.mk")
 		[ "$list" = "$pair-base dev" ] || {
@@ -81,10 +81,6 @@ profiles_list() {
 			return 1
 		}
 	done
-}
-
-@test "phone is an alias for the canonical Termux profile" {
-	grep -q '^phone: termux-base$' "$REPO_ROOT/modules/phone/phone.mk"
 }
 
 @test "the old pubnix goal remains an alias for pubnix-dev" {
@@ -98,12 +94,25 @@ profiles_list() {
 	fi
 }
 
-@test "the backup recipe accepts the termux and phone identities" {
-	for identity in termux phone; do
-		run make -C "$REPO_ROOT" -f modules/recipes/dotfiles/recipes/backup.mk \
-			MACHINE_TYPE="$identity" -n info
+@test "the machine-type rule is termux, desktop, pubnix, container" {
+	# Every profile env file exports one of the four machine types,
+	# and the goals parse against them (bootstrap maps the same
+	# names; the phone alias is gone).
+	for env in termux-base/dotfiles/.config/env/termux.env \
+		desktop/dotfiles/.config/env/desktop.env \
+		pubnix-base/dotfiles/.config/env/pubnix.env \
+		container-base/dotfiles/.config/env/container.env; do
+		grep -q '^MACHINE_TYPE="${MACHINE_TYPE:-\(termux\|desktop\|pubnix\|container\)}"$' \
+			"$REPO_ROOT/modules/$env" || {
+			echo "bad machine identity in $env"
+			return 1
+		}
+	done
+	for goal in termux-base termux-dev desktop pubnix-base pubnix-dev \
+		container-base container-dev; do
+		run make -C "$REPO_ROOT" -n "$goal"
 		[ "$status" -eq 0 ] || {
-			echo "backup recipe rejected MACHINE_TYPE=$identity"
+			echo "profile goal failed to parse: $goal"
 			return 1
 		}
 	done
@@ -111,6 +120,40 @@ profiles_list() {
 
 @test "the desktop profile carries the input-method module" {
 	grep -q 'fcitx' "$REPO_ROOT/modules/desktop/desktop.mk"
+}
+
+@test "the backup recipe accepts the termux identity and hosts on NODE_NAME" {
+	run make -C "$REPO_ROOT" -f modules/recipes/dotfiles/recipes/backup.mk \
+		MACHINE_TYPE=termux -n info
+	[ "$status" -eq 0 ] || echo "backup recipe rejected MACHINE_TYPE=termux"
+	# RESTIC_HOST is the node name, not the machine type: an explicit
+	# NODE_NAME wins, and without one the machine type is the default.
+	host=$(make -C "$REPO_ROOT" -f modules/recipes/dotfiles/recipes/backup.mk \
+		MACHINE_TYPE=termux NODE_NAME=squire -pn info 2>/dev/null |
+		grep '^RESTIC_HOST' || true)
+	[ -n "$host" ] || {
+		echo "backup recipe did not set RESTIC_HOST"
+		return 1
+	}
+	printf '%s\n' "$host" | grep -q 'squire' || {
+		echo "RESTIC_HOST ignored NODE_NAME: $host"
+		return 1
+	}
+}
+
+@test "every profile base carries pkit; gui rides on termux and desktop only" {
+	grep -q 'pkit' "$REPO_ROOT/modules/termux-base/termux-base.mk"
+	grep -q 'pkit' "$REPO_ROOT/modules/pubnix-base/pubnix-base.mk"
+	grep -q 'pkit' "$REPO_ROOT/modules/container-base/container-base.mk"
+	grep -q 'pkit' "$REPO_ROOT/modules/desktop/desktop.mk"
+	grep -q 'pkit-gui' "$REPO_ROOT/modules/termux-base/termux-base.mk"
+	grep -q 'pkit-gui' "$REPO_ROOT/modules/desktop/desktop.mk"
+	for profile_mk in pubnix-base container-base; do
+		if grep -q 'pkit-gui' "$REPO_ROOT/modules/$profile_mk/$profile_mk.mk"; then
+			echo "pkit-gui leaked into $profile_mk"
+			return 1
+		fi
+	done
 }
 
 @test "the README's DESKTOP_MODULES example tracks desktop.mk" {

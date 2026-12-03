@@ -6,8 +6,8 @@ FROM ${REGISTRY_PROXY}docker.io/library/debian:${DEBIAN_VERSION}
 # One Debian image, two profiles: base (the tools layer) and dev (base +
 # the CLI toolchain). The build arg selects which profile bootstrap
 # applies; the image tag names it.
-ARG PROFILE=docker-base
-ARG MACHINE_TYPE=docker-base
+ARG PROFILE=container-base
+ARG MACHINE_TYPE=container
 
 # Machine identity is an environment variable: the container names itself,
 # and `docker run -e MACHINE_TYPE=pubnix` turns the image into a faithful

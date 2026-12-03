@@ -15,7 +15,7 @@ sandbox() {
 	export HOME
 	export XDG_STATE_HOME="$HOME/.local/state"
 	export XDG_DATA_HOME="$HOME/.local/share"
-	unset MACHINE_TYPE
+	unset MACHINE_TYPE NODE_NAME
 	# Hermetic means the outer environment too. .profile exports
 	# VAULT_ROOT on every node this system commissions, and sync and
 	# daily honor SMTP_URL (the mail settings behind notify) plus

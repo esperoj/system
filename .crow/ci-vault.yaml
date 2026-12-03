@@ -1,0 +1,100 @@
+# Vault commissioning — the Crow twin of the GitHub vault job.
+#
+# Every profile CI can commission on a Debian host, taken through the
+# vault half of commissioning with a fake vault: a local git repo
+# standing in for the private upstream. Each profile bootstraps, clones
+# the fake vault through `vault init` (the cold-seed path a real node
+# takes once the seed is restored), applies it with `make vault`, and
+# verifies the module markers landed with the permissions the vault
+# contract promises (0700 root). Desktop is the one omission: its GUI
+# package set is not worth a CI image when its vault path is the same
+# `make vault` every profile here runs; termux gets its own vault pass
+# inside ci-termux.yaml.
+
+when:
+  - event: pull_request
+  - event: push
+    branch: ${CI_REPO_DEFAULT_BRANCH}
+
+variables:
+  debian_image: &debian_image "cr.codefloe.com/docker.io/library/debian:13-slim"
+
+# The commissioning itself is architecture-neutral; one native pool per
+# profile keeps the matrix small (base covers both arches).
+matrix:
+  include:
+    - profile: base
+      platform: linux/amd64
+    - profile: base
+      platform: linux/arm64
+    - profile: pubnix-base
+      platform: linux/amd64
+    - profile: pubnix-dev
+      platform: linux/amd64
+    - profile: container-base
+      platform: linux/amd64
+    - profile: container-dev
+      platform: linux/arm64
+
+labels:
+  platform: ${platform}
+
+cache:
+  - key: 'apt-vault-{{ arch }}-{{ checksum ".crow/ci-vault.yaml" }}'
+    restore_keys: ["apt-vault-{{ arch }}-"]
+    paths: [".cache/apt"]
+
+steps:
+  "Vault commissioning":
+    image: *debian_image
+    environment:
+      DEBIAN_FRONTEND: noninteractive
+    commands:
+      # The pubnix contract, like ci-rootless.yaml: the host provides the
+      # baseline tools plus sudo and cron; the user has no root. The
+      # tester holds passwordless sudo only where the identity's model
+      # allows using it (base, container); pubnix identities take the
+      # loud skip regardless, exactly as on a shared host.
+      - export APT_CACHE="$CI_WORKSPACE/.cache/apt"
+      - mkdir -p "$APT_CACHE/partial"
+      - apt-get -o Dir::Cache::archives="$APT_CACHE" update -qq
+      - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron parallel
+      - |
+        # The fake vault: one marker file per default VAULT_MODULES
+        # entry, committed so the clone has a HEAD to check out.
+        upstream=/tmp/fake-vault
+        git init -q -b main "$upstream"
+        for m in ssh base git rclone; do
+          mkdir -p "$upstream/$m/.config/vault"
+          printf '%s\n' "$m-marker" >"$upstream/$m/.config/vault/$m"
+        done
+        git -C "$upstream" add -A
+        git -C "$upstream" -c user.email=ci@vault -c user.name="ci vault" commit -qm "fake vault"
+        chmod -R a+rX "$upstream"
+      - |
+        useradd -m tester
+        printf '%s\n' 'tester ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/tester
+        chmod 0440 /etc/sudoers.d/tester
+        chown -R tester:tester "$CI_WORKSPACE"
+        printf '%s\n' \
+          'set -eu' \
+          'cd "$1"' \
+          './bootstrap "$2"' \
+          'make "$2"' \
+          'export PATH="$HOME/.local/bin:$PATH"' \
+          'command -v dot vault' \
+          'vault init /tmp/fake-vault' \
+          'make vault' \
+          'for m in ssh base git rclone; do' \
+          '  [ "$(cat "$HOME/.config/vault/$m")" = "$m-marker" ] || {' \
+          '    echo "vault module $m did not land" >&2; exit 1; }' \
+          'done' \
+          '[ "$(stat -c %a "$HOME/.vault")" = 700 ] || {' \
+          '  echo "vault root is not 0700" >&2; exit 1; }' \
+          'vault ls' \
+          'echo "vault commissioning of $2 verified"' \
+          > /tmp/verify.sh
+      # ${profile} is the Crow matrix substitution (braced, so the
+      # preprocessor resolves it); $CI_WORKSPACE stays unbraced and is
+      # the step shell's own environment — the ci-lint.yaml precedent.
+      - su tester -c "sh /tmp/verify.sh '$CI_WORKSPACE' '${profile}'"

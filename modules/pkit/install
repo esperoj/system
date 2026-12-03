@@ -1,12 +1,23 @@
 #!/bin/sh
+# pkit install - clone (or reuse) the project, then run its Makefile
+# install. The plain path stays what it always was: clone, install,
+# setup-remotes. EXTRA (e.g. gui) forwards to the project's install as
+# `make EXTRA=<value> install` — the pkit module keeps the plain install;
+# the pkit-gui module is the one that sets EXTRA=gui. The extra runs on
+# an existing clone too, so a node commissioned plain can gain the gui
+# later without re-cloning.
 set -eu
 
 dir="$HOME/projects/pkit"
 
-if ! [ -d "$dir" ]; then
+if [ ! -d "$dir" ]; then
 	echo "Installing pkit..."
 	git clone https://github.com/esperoj/pkit.git "$dir"
 	make -C "$dir" install setup-remotes
 else
 	echo "✓ pkit is already installed."
+fi
+
+if [ -n "${EXTRA:-}" ]; then
+	make -C "$dir" EXTRA="$EXTRA" install
 fi

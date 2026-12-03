@@ -374,22 +374,70 @@ design to reduce those daily friction of syncing and backup. i currently ran .lo
   and README documents the runner variables, GHCR tags and the multi-arch
   image contract.
 * WAITING Go to my crow and github actions to see issues in log
-* TODO uodate pkit module to only depend on things it absolutely need not dev since my phone didnt have dev.
-pkit module should be on all profile base like termux, desktop, pubnix, container.
-also make install for pkit project now has EXTRA option
-install with EXTRA=gui make install for example.
-gui on termux, desktop but not on pubnix and container
-how to deal with it should i add pkit-gui module or hardcode in install script which is against my modular approach. find best approach
-* TODO change docker module into container.
-i want consistent rule for profile and machine type now is termux, desktop, pubnix, container. which mean phone profile will be remove.
-make sure env export correct machine type and stuff.
-* TODO Test boostrap all profile with vault too.
-current tests didnt test real vault in ci, create fake vault to test to make sure i csn boostrap those profile with a real encrypted vault
-* TODO Hostname related tool should read from hostname enviroment
-currently we might have restic, notify backuo related scriots etc. that might need hostname. i dont like the default like localhost.
-for now all profile will have profile.env file like phone.env file that already exist that export machine type and for now hostname is export the same macjine type.
-for example notify or sync script ran on pubnix machine type should read hostname var from env which auto source in .profile.
-for now it is like that but in future i will trybways to make machine typenand histname be different. but how? try to implement it too. ways to set hostname and machine type which is related profile but different.
-for now i only have one phone so i can only has hostname being phone but try to design such that i can have another profile for two or more different machinetype like twonphone or two pubnix which will have different setup etc.
-give me name sugfestion for all my current nodes name too. try fit my philosoohy.
-you dont have to do exactly as i say. i give you a sense of goal and what i want. yiu read and try to achieve it. no need to resd my thougjt and example as absolute plan.
+* DONE pkit: dev-free, in every profile base, gui as its own module
+  =pkit= no longer pulls the =dev= toolchain: its one declared dependency
+  is =git= (the clone, and the push setup-remotes configures), so a phone
+  on =termux-base= — which has no dev half — installs it cleanly. It now
+  rides in every profile base (=termux-base=, =desktop=, =pubnix-base=,
+  =container-base=); the clone is HTTPS, so it stays secret-free and the
+  vault-gated modules (=pkit-meta=, =pkit-archive=) keep their own
+  contract. Upstream's new =EXTRA=gui make install= became a =pkit-gui=
+  module instead of a hardwired branch in the install script — one goal,
+  one concern: =pkit-gui= includes =pkit=, forwards =EXTRA=gui= through
+  the shared install script (which runs the extra on an existing clone,
+  so a plain-commissioned node can gain the gui later), is carried by
+  =termux-base= and =desktop= only, and refuses =pubnix= and =container=
+  with the reason when asked directly (the azahar precedent). Tests pin
+  the shape: every base carries pkit, gui never leaks into pubnix or
+  container, and the machine-type rule stays termux / desktop / pubnix /
+  container.
+* DONE docker module renamed to container; phone profile removed
+  The profile and machine-type rule is now four names — =termux=,
+  =desktop=, =pubnix=, =container= — with no aliases in the middle:
+  =docker-base= / =docker-dev= became =container-base= / =container-dev=,
+  =MACHINE_TYPE=docker-base= became =MACHINE_TYPE=container= (bootstrap's
+  goal mapping, the profile makefile export, the Dockerfile build args,
+  and the stowed env file, which now states the identity itself instead
+  of relying only on the image's ENV), and the =phone= alias module is
+  gone — =termux-base= is the mobile goal, =pubnix= remains the one
+  backwards-compatible alias. CI, the image matrices, the help text, the
+  tests and the README all follow; a module test now pins the four-way
+  rule by checking every profile env file exports one of the four
+  machine types.
+* DONE CI commissions every profile with a fake vault
+  The suite never touched the vault half of commissioning; now a fake
+  vault — a local git repo with one marker file per default
+  =VAULT_MODULES= entry — closes the gap. A =vault= job on GitHub and a
+  =ci-vault.yaml= twin on Crow commission =base=, =pubnix-base=,
+  =pubnix-dev=, =container-base= and =container-dev= end to end as an
+  unprivileged user: bootstrap, profile, =vault init= (the cold-seed
+  path), =make vault=, then assert every module's marker landed and the
+  vault root is 0700. The termux jobs (both CIs) gain the same pass
+  inside their existing commissioning script, and a hermetic bats test
+  commissions the default module set through the real =vault init= /
+  =vault apply= against a sandbox upstream, so the flow is pinned even
+  outside CI. Desktop stays out — its GUI package set is not worth a CI
+  image when its vault path is the same =make vault= every profile here
+  runs.
+* DONE Hostname consumers read NODE_NAME from the environment
+  Machine identity is two variables now: =MACHINE_TYPE= names the role,
+  =NODE_NAME= names the node — the label restic hosts snapshots under,
+  sync and vault stamp their commits with, notify puts in subjects and
+  Message-IDs. Every profile env file exports
+  =NODE_NAME="${NODE_NAME:-<machine type>}"= (the =:-= shape is the
+  per-node override contract: a node-local =.config/env/node.env= or a
+  =docker run -e NODE_NAME=...= names the node, the profile keeps the
+  name, and two phones stay =MACHINE_TYPE=termux= with separate restic
+  histories); =lib.sh= resolves both through the same
+  explicit-env-then-env-files precedence, each independently, with
+  =uname -n= as NODE_NAME's honest fallback so an uncommissioned shell
+  never labels a node =localhost=. The consumers — vault's and sync's
+  commit messages, sync's and daily's notify text, notify's Message-ID,
+  and =RESTIC_HOST= in the backup recipe (explicit =NODE_NAME= wins,
+  machine type is the default) — all read the variable now; the
+  pubnix =TMPDIR= and python-path quirks in =.profile= stay keyed on the
+  real host name, which is what they are about. Tests pin the precedence
+  chain, the override shape, and RESTIC_HOST's fallback; README states
+  the contract and suggests node names fitting the sovereign-computing
+  idea: =keep= (desktop), =squire= / =page= (phones), =embassy= /
+  =consulate= (pubnixes), =camp= (containers).

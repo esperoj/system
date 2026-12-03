@@ -20,10 +20,10 @@ variables:
 
   base_args: &base_args
     <<: *common_build_args
-    PROFILE: docker-base
+    PROFILE: container-base
   dev_args: &dev_args
     <<: *common_build_args
-    PROFILE: docker-dev
+    PROFILE: container-dev
 
   base_settings: &base_settings
     # One publish produces the manifest pair; a docker pull resolves the

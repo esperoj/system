@@ -112,6 +112,28 @@ steps:
           'dot ls' \
           'make update' \
           'make test' \
+          '# The vault half of commissioning, with a fake vault: a local' \
+          '# git repo standing in for the private upstream, cloned by' \
+          '# vault init, applied by make vault, verified by the markers' \
+          '# its modules stow into HOME.' \
+          'git config --global user.email ci@termux' \
+          'git config --global user.name "ci termux"' \
+          'upstream="$HOME/fake-vault"' \
+          'git init -q -b main "$upstream"' \
+          'for m in ssh base git rclone; do' \
+          '  mkdir -p "$upstream/$m/.config/vault"' \
+          '  printf "%s\n" "$m-marker" >"$upstream/$m/.config/vault/$m"' \
+          'done' \
+          'git -C "$upstream" add -A' \
+          'git -C "$upstream" commit -qm "fake vault"' \
+          'vault init "$upstream"' \
+          'make vault' \
+          'for m in ssh base git rclone; do' \
+          '  [ "$(cat "$HOME/.config/vault/$m")" = "$m-marker" ] || {' \
+          '    echo "vault module $m did not land" >&2; exit 1; }' \
+          'done' \
+          '[ "$(stat -c %a "$HOME/.vault")" = 700 ] || {' \
+          '  echo "vault root is not 0700" >&2; exit 1; }' \
           > /tmp/verify.sh
         chmod 0755 /tmp/verify.sh
         # Run as the unprivileged `system` user with every variable pinned

@@ -3,7 +3,7 @@
 # Resolved through the two-location contract: $LIB_DIR (set by Make or
 # bootstrap, pointing at the repo) or ~/.local/lib (installed, standalone).
 # Sections: OS engine (exports OS DISTRO ARCH XARCH UARCH), machine engine
-# (resolves MACHINE_TYPE: explicit environment first, then
+# (resolves MACHINE_TYPE and NODE_NAME: explicit environment first, then
 # ~/.config/env/*.env) and fetch engine (URL resolution with placeholder
 # substitution, archive naming, release identity, download, extraction —
 # used by fetch-bin and install-tool).
@@ -61,17 +61,29 @@ export OS DISTRO ARCH XARCH UARCH
 unset _uname_s _uname_m
 
 # --- Machine engine ----------------------------------------------------
-# MACHINE_TYPE names the node's role (pubnix, desktop, termux,
-# docker-base).
+# MACHINE_TYPE names the node's role (termux, desktop, pubnix,
+# container); NODE_NAME names the node itself — the label restic hosts
+# snapshots under, notify and sync stamp their messages with, and the
+# profile env files default to the machine type. Two nodes of one type
+# (two phones, two pubnixes) share a MACHINE_TYPE, never a NODE_NAME.
 # Precedence, stated once:
 #   1. an explicit environment value always wins (make goals export it,
 #      CI and `docker run -e` set it, an ad-hoc shell can override it);
 #   2. otherwise the installed env files (~/.config/env/*.env — the same
 #      files .profile exports at login) supply it, so non-login contexts
-#      (make recipes, cron, one-shot ssh) see the identity too;
-#   3. otherwise it exports empty and the node stays unnamed.
-# Files are sourced but not re-exported: only MACHINE_TYPE leaves this
-# section, so no other login-time variable leaks into installers.
+#      (make recipes, cron, one-shot ssh) see the identity too. The
+#      files assign through ${VAR:-default}, so a node-local override
+#      file can set NODE_NAME before the profile's file is sourced
+#      (.profile sources the whole directory) — that is how a second
+#      phone keeps its own name while both stay MACHINE_TYPE=termux;
+#   3. otherwise MACHINE_TYPE exports empty and the node stays unnamed;
+#      NODE_NAME falls back to uname -n — the honest host name, so a
+#      hostname consumer never labels a node "localhost" except by the
+#      host's own doing on an uncommissioned shell.
+# Each variable is resolved independently: a make recipe exporting only
+# MACHINE_TYPE still picks NODE_NAME up from the env files. Files are
+# sourced but not re-exported: only MACHINE_TYPE and NODE_NAME leave
+# this section, so no other login-time variable leaks into installers.
 if [ -z "${MACHINE_TYPE:-}" ] && [ -d "$HOME/.config/env" ]; then
 	for _env in "$HOME"/.config/env/*.env; do
 		[ -f "$_env" ] || continue
@@ -79,7 +91,23 @@ if [ -z "${MACHINE_TYPE:-}" ] && [ -d "$HOME/.config/env" ]; then
 		. "$_env"
 	done
 fi
+# NODE_NAME resolves on its own, never at MACHINE_TYPE's expense: when
+# the type is already explicit (a make recipe exported it), the files
+# are read inside a subshell and only the node name crosses back — an
+# env file with a plain MACHINE_TYPE=... assignment cannot clobber the
+# explicit value, whatever the file format.
+if [ -z "${NODE_NAME:-}" ] && [ -d "$HOME/.config/env" ]; then
+	NODE_NAME=$(
+		for _env in "$HOME"/.config/env/*.env; do
+			[ -f "$_env" ] || continue
+			# shellcheck source=/dev/null
+			. "$_env"
+		done
+		printf '%s' "${NODE_NAME:-}"
+	)
+fi
 export MACHINE_TYPE="${MACHINE_TYPE:-}"
+export NODE_NAME="${NODE_NAME:-$(uname -n)}"
 unset _env
 
 # --- Fetch engine ------------------------------------------------------

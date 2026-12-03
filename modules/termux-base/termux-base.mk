@@ -2,10 +2,10 @@ ifndef MOD_TERMUX_BASE
 MOD_TERMUX_BASE := 1
 
 # Machine identity for recipes: the goal is the machine (see pubnix.mk).
-# Termux is the canonical profile; `phone` is kept as an alias for it.
+# Termux is the canonical mobile profile.
 export MACHINE_TYPE := termux
 
-TERMUX_BASE_MODULES := base restic
+TERMUX_BASE_MODULES := base pkit pkit-gui restic
 $(foreach d,$(TERMUX_BASE_MODULES),$(call include-module,$d))
 
 .PHONY: termux-base termux-base-pre

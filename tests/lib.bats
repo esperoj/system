@@ -82,6 +82,59 @@ LIB="$REPO_ROOT/modules/lib/dotfiles/.local/lib/sh/lib.sh"
 	[ "$output" = "unset" ]
 }
 
+@test "node engine: env files supply NODE_NAME beside MACHINE_TYPE" {
+	sandbox
+	mkdir -p "$HOME/.config/env"
+	printf 'MACHINE_TYPE="${MACHINE_TYPE:-termux}"\nNODE_NAME="${NODE_NAME:-termux}"\n' \
+		>"$HOME/.config/env/termux.env"
+	run sh -c '. "$1"; printf "%s %s\n" "$MACHINE_TYPE" "$NODE_NAME"' sh "$LIB"
+	[ "$status" -eq 0 ]
+	[ "$output" = "termux termux" ]
+}
+
+@test "node engine: the env file default yields to a preset NODE_NAME" {
+	# The ${NODE_NAME:-...} shape is the per-node override contract: a
+	# node-local file (or docker run -e) sets the name before the
+	# profile's file is sourced, and the profile keeps it.
+	sandbox
+	mkdir -p "$HOME/.config/env"
+	printf 'NODE_NAME="${NODE_NAME:-termux}"\n' >"$HOME/.config/env/termux.env"
+	run sh -c 'NODE_NAME=squire; . "$1"; printf "%s\n" "$NODE_NAME"' sh "$HOME/.config/env/termux.env"
+	[ "$status" -eq 0 ]
+	[ "$output" = "squire" ]
+	run sh -c '. "$1"; printf "%s\n" "$NODE_NAME"' sh "$HOME/.config/env/termux.env"
+	[ "$status" -eq 0 ]
+	[ "$output" = "termux" ]
+}
+
+@test "node engine: an explicit NODE_NAME wins over env files" {
+	sandbox
+	mkdir -p "$HOME/.config/env"
+	printf 'NODE_NAME="${NODE_NAME:-termux}"\n' >"$HOME/.config/env/termux.env"
+	run env NODE_NAME=explicit sh -c '. "$1"; printf "%s\n" "$NODE_NAME"' sh "$LIB"
+	[ "$status" -eq 0 ]
+	[ "$output" = "explicit" ]
+}
+
+@test "node engine: NODE_NAME resolves independently of MACHINE_TYPE" {
+	# A make recipe exporting only MACHINE_TYPE still picks the node
+	# name up from the env files (the two loops in the machine engine).
+	sandbox
+	mkdir -p "$HOME/.config/env"
+	printf 'MACHINE_TYPE="${MACHINE_TYPE:-termux}"\nNODE_NAME="${NODE_NAME:-squire}"\n' \
+		>"$HOME/.config/env/termux.env"
+	run env MACHINE_TYPE=explicit sh -c '. "$1"; printf "%s %s\n" "$MACHINE_TYPE" "$NODE_NAME"' sh "$LIB"
+	[ "$status" -eq 0 ]
+	[ "$output" = "explicit squire" ]
+}
+
+@test "node engine: nothing supplies it, and uname -n is the fallback" {
+	sandbox
+	run sh -c '. "$1"; printf "%s\n" "$NODE_NAME"' sh "$LIB"
+	[ "$status" -eq 0 ]
+	[ "$output" = "$(uname -n)" ]
+}
+
 @test "fetch engine: direct https URLs pass through untouched" {
 	run sh -c '. "$1"; fetch_resolve_url "https://example.com/some/asset.tar.gz"' sh "$LIB"
 	[ "$status" -eq 0 ]

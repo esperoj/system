@@ -122,3 +122,43 @@ setup() {
 	[ "$(stat -c '%a' "$VAULT_ROOT/key")" = "600" ]
 	rm -rf "$upstream"
 }
+
+@test "a fake vault commissions the default VAULT_MODULES set" {
+	# The CI vault jobs commission whole profiles this way; this pins
+	# the same flow hermetically: a local git repo standing in for the
+	# private upstream, cloned by vault init, every module of the
+	# default VAULT_MODULES set (read from vault.mk, so the test tracks
+	# the declaration) applied into HOME through the real dot stow.
+	git config --global user.email vault@test
+	git config --global user.name "vault test"
+	upstream=$(mktemp -d "${TMPDIR:-/tmp}/bats-upstream-XXXXXX")
+	git init -q -b main "$upstream"
+	modules=$(sed -n 's/^VAULT_MODULES ?= //p' "$REPO_ROOT/modules/vault/vault.mk")
+	[ -n "$modules" ]
+	# shellcheck disable=SC2086
+	for m in $modules; do
+		mkdir -p "$upstream/$m/.config/vault"
+		printf '%s\n' "$m-marker" >"$upstream/$m/.config/vault/$m"
+	done
+	git -C "$upstream" add -A
+	git -C "$upstream" commit -qm "fake vault"
+	vault init "$upstream" >/dev/null
+	# shellcheck disable=SC2086
+	vault apply $modules
+	# shellcheck disable=SC2086
+	for m in $modules; do
+		[ "$(cat "$HOME/.config/vault/$m")" = "$m-marker" ] || {
+			echo "vault module $m did not land"
+			rm -rf "$upstream"
+			return 1
+		}
+	done
+	[ "$(stat -c '%a' "$VAULT_ROOT")" = "700" ]
+	run vault ls
+	[ "$status" -eq 0 ]
+	# dot ls sorts; compare against the sorted declaration.
+	# shellcheck disable=SC2086
+	expected=$(printf '%s\n' $modules | sort)
+	[ "$output" = "$expected" ]
+	rm -rf "$upstream"
+}

@@ -88,7 +88,7 @@ jobs:
         with:
           clean: false
       - name: Bootstrap the dev profile as root
-        run: ./bootstrap docker-dev
+        run: ./bootstrap container-dev
       - name: Install the ERT dependency
         run: apt-get install -y -qq --no-install-recommends emacs-nox
       - name: Run the suite
@@ -210,9 +210,126 @@ jobs:
                 dot ls
                 make update
                 make test
+                # The vault half of commissioning, with a fake vault: a
+                # local git repo standing in for the private upstream,
+                # cloned by vault init, applied by make vault, verified
+                # by the markers its modules stow into HOME.
+                git config --global user.email ci@termux
+                git config --global user.name \"ci termux\"
+                upstream=\"\$HOME/fake-vault\"
+                git init -q -b main \"\$upstream\"
+                for m in ssh base git rclone; do
+                  mkdir -p \"\$upstream/\$m/.config/vault\"
+                  printf \"%s\n\" \"\$m-marker\" >\"\$upstream/\$m/.config/vault/\$m\"
+                done
+                git -C \"\$upstream\" add -A
+                git -C \"\$upstream\" commit -qm \"fake vault\"
+                vault init \"\$upstream\"
+                make vault
+                for m in ssh base git rclone; do
+                  [ \"\$(cat \"\$HOME/.config/vault/\$m\")\" = \"\$m-marker\" ] || {
+                    echo \"vault module \$m did not land\" >&2; exit 1; }
+                done
+                [ \"\$(stat -c %a \"\$HOME/.vault\")\" = 700 ] || {
+                  echo \"vault root is not 0700\" >&2; exit 1; }
               "
             '
           sudo chown -R "$(id -u):$(id -g)" "$PWD/.cache/termux-apt"
+
+  # Every profile that CI can commission, taken through the vault half
+  # of commissioning with a fake vault: a local git repo standing in for
+  # the private upstream. Each profile gets a fresh HOME, bootstraps,
+  # clones the fake vault through `vault init` (the cold-seed path a
+  # real node takes once the seed is restored), applies it with
+  # `make vault`, and verifies the module markers landed with the
+  # permissions the vault contract promises. Desktop is the one
+  # omission: its GUI package set is not worth a CI image when its
+  # vault path is the same `make vault` every profile here runs.
+  vault:
+    name: Vault commissioning (${{ matrix.profile }}) / ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: base
+            arch: amd64
+            runner: ${{ vars.default_runner || 'ubuntu-latest' }}
+          - profile: base
+            arch: arm64
+            runner: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
+          - profile: pubnix-base
+            arch: amd64
+            runner: ${{ vars.default_runner || 'ubuntu-latest' }}
+          - profile: pubnix-dev
+            arch: amd64
+            runner: ${{ vars.default_runner || 'ubuntu-latest' }}
+          - profile: container-base
+            arch: amd64
+            runner: ${{ vars.default_runner || 'ubuntu-latest' }}
+          - profile: container-dev
+            arch: arm64
+            runner: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
+    runs-on: ${{ matrix.runner }}
+    container: debian:13-slim
+    steps:
+      - name: Restore the apt archive cache
+        uses: actions/cache@main
+        with:
+          path: .cache/apt
+          key: apt-vault-${{ matrix.arch }}-v1
+          restore-keys: |
+            apt-vault-${{ matrix.arch }}-
+      - name: Install host-provided tools
+        run: |
+          mkdir -p "$PWD/.cache/apt/partial"
+          apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
+          apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq --no-install-recommends \
+            git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron parallel
+          chmod -R a+rX "$PWD/.cache/apt"
+      - uses: actions/checkout@main
+        with:
+          clean: false
+      - name: Commission the profile with a fake vault
+        run: |
+          set -eu
+          # The fake vault: one marker file per default VAULT_MODULES
+          # entry, committed so the clone has a HEAD to check out.
+          upstream=/tmp/fake-vault
+          git init -q -b main "$upstream"
+          for m in ssh base git rclone; do
+            mkdir -p "$upstream/$m/.config/vault"
+            printf '%s\n' "$m-marker" >"$upstream/$m/.config/vault/$m"
+          done
+          git -C "$upstream" add -A
+          git -C "$upstream" -c user.email=ci@vault -c user.name="ci vault" commit -qm "fake vault"
+          chmod -R a+rX "$upstream"
+          # An unprivileged user per profile, so every commissioning runs
+          # rootless or through sudo exactly as a real node would: the
+          # pubnix identities take the loud skip, the container and base
+          # identities install through the sudo the host provides.
+          useradd -m tester
+          printf '%s\n' 'tester ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/tester
+          chmod 0440 /etc/sudoers.d/tester
+          chown -R tester:tester "$PWD"
+          printf '%s\n' \
+            'set -eu' \
+            'cd "$1"' \
+            './bootstrap "$2"' \
+            'make "$2"' \
+            'export PATH="$HOME/.local/bin:$PATH"' \
+            'command -v dot vault' \
+            'vault init /tmp/fake-vault' \
+            'make vault' \
+            'for m in ssh base git rclone; do' \
+            '  [ "$(cat "$HOME/.config/vault/$m")" = "$m-marker" ] || {' \
+            '    echo "vault module $m did not land" >&2; exit 1; }' \
+            'done' \
+            '[ "$(stat -c %a "$HOME/.vault")" = 700 ] || {' \
+            '  echo "vault root is not 0700" >&2; exit 1; }' \
+            'vault ls' \
+            'echo "✓ $2 commissioned with the vault applied"' \
+            > /tmp/verify.sh
+          su tester -c "sh /tmp/verify.sh '$PWD' '${{ matrix.profile }}'"
 
   images:
     name: Image (${{ matrix.image }}) / ${{ matrix.arch }}
@@ -224,13 +341,13 @@ jobs:
           - image: base
             arch: amd64
             dockerfile: Dockerfile
-            profile: docker-base
+            profile: container-base
             runner: ${{ vars.default_runner || 'ubuntu-latest' }}
             kind: debian
           - image: dev
             arch: amd64
             dockerfile: Dockerfile
-            profile: docker-dev
+            profile: container-dev
             runner: ${{ vars.default_runner || 'ubuntu-latest' }}
             kind: debian
           - image: termux
@@ -290,22 +407,22 @@ jobs:
           - image: base
             arch: amd64
             dockerfile: Dockerfile
-            profile: docker-base
+            profile: container-base
             runner: ${{ vars.default_runner || 'ubuntu-latest' }}
           - image: base
             arch: arm64
             dockerfile: Dockerfile
-            profile: docker-base
+            profile: container-base
             runner: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
           - image: dev
             arch: amd64
             dockerfile: Dockerfile
-            profile: docker-dev
+            profile: container-dev
             runner: ${{ vars.default_runner || 'ubuntu-latest' }}
           - image: dev
             arch: arm64
             dockerfile: Dockerfile
-            profile: docker-dev
+            profile: container-dev
             runner: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
           - image: termux
             arch: amd64

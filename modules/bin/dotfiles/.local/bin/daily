@@ -38,8 +38,9 @@ if [ "$backup_rc" -ne 0 ]; then
 	phases="${phases:+$phases }backup"
 fi
 if [ -n "$phases" ]; then
-	if ! notify "daily on $(uname -n): $phases failed - log: $LOG_FILE" \
-		"Subject: [system] daily failed on $(uname -n)"; then
+	node=${NODE_NAME:-$(uname -n)}
+	if ! notify "daily on $node: $phases failed - log: $LOG_FILE" \
+		"Subject: [system] daily failed on $node"; then
 		echo "daily: notify failed" >&2
 	fi
 fi

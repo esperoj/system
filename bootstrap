@@ -44,9 +44,9 @@ fi
 # (install-sys-pkg) already behaves rootless on a pubnix.
 case "${1:-}" in
 pubnix | pubnix-base | pubnix-dev) export MACHINE_TYPE=pubnix ;;
-phone | termux | termux-base | termux-dev) export MACHINE_TYPE=termux ;;
+termux | termux-base | termux-dev) export MACHINE_TYPE=termux ;;
 desktop) export MACHINE_TYPE=desktop ;;
-docker-base | docker-dev) export MACHINE_TYPE=docker-base ;;
+container | container-base | container-dev) export MACHINE_TYPE=container ;;
 esac
 
 echo ":: bootstrap complete; handing off to '$MAKE_BIN $*'"

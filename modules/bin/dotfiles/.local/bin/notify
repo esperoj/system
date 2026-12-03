@@ -21,6 +21,11 @@
 # sends: subjectless machine mail reads as spam, and the whole point
 # is a filterable inbox (docs/email_inbox_rules_guide.org).
 #
+# Node identity: the Message-ID domain is NODE_NAME when the
+# environment carries it (.profile exports the profile env files on
+# every commissioned node), uname -n otherwise - a standalone run on
+# an uncommissioned shell keeps the honest host name.
+#
 # usage: notify <data> [<header>...]
 set -eu
 
@@ -56,7 +61,7 @@ done
 		printf '%s\r\n' "$header"
 	done
 	printf 'Date: %s\r\n' "$(LC_ALL=C date -R)"
-	printf 'Message-ID: <%s.%s@%s>\r\n' "$(date +%s)" "$$" "$(uname -n)"
+	printf 'Message-ID: <%s.%s@%s>\r\n' "$(date +%s)" "$$" "${NODE_NAME:-$(uname -n)}"
 	printf 'MIME-Version: 1.0\r\n'
 	printf 'Content-Type: text/plain; charset=UTF-8\r\n'
 	printf 'Content-Transfer-Encoding: 8bit\r\n'
