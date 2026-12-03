@@ -119,11 +119,34 @@ _fetch_is_archive() {
 # The archive name a URL serves: the requested basename when it already
 # looks like an archive, else the one the redirect chain ends at — a
 # generic name ("latest" from dl.filippo.io) hides the real asset behind
-# a redirect.
+# a redirect. The chain's final URL may still hide the name from its
+# path: Azure/GCS-backed release CDNs (dl.filippo.io's "latest" link
+# ends at one) put an opaque asset ID in the path and carry the real
+# name in a Content-Disposition style query parameter — filename=...,
+# URL-encoded as filename%3D... inside rscd / response-content-
+# disposition — so the query is searched too before giving up.
 fetch_url_name() {
 	_name=$(basename "${1%%\?*}")
 	if ! _fetch_is_archive "$_name"; then
-		_candidate=$(basename "$(_fetch_effective_url "$1" | sed 's/[?#].*$//')")
+		_effective=$(_fetch_effective_url "$1")
+		_candidate=$(printf '%s\n' "$_effective" | sed 's/[?#].*$//')
+		_candidate=${_candidate##*/}
+		if ! _fetch_is_archive "$_candidate"; then
+			# Azure/GCS-backed release CDNs put an opaque asset
+			# ID in the path and carry the real name in a
+			# Content-Disposition style query parameter:
+			# filename=..., URL-encoded as filename%3D...
+			# inside rscd / response-content-disposition. The
+			# encoded form is tried first (that is what those
+			# CDNs emit); the plain form covers servers that
+			# leave the value unencoded.
+			_candidate=$(printf '%s\n' "$_effective" |
+				sed -n 's/.*filename%3[dD]\([^&; ]*\).*/\1/p')
+			if [ -z "$_candidate" ]; then
+				_candidate=$(printf '%s\n' "$_effective" |
+					sed -n 's/.*filename=\([^&; ]*\).*/\1/p')
+			fi
+		fi
 		if _fetch_is_archive "$_candidate"; then
 			_name=$_candidate
 		fi

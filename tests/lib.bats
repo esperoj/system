@@ -148,6 +148,66 @@ EOF
 	[ "$output" = "mytool-v2.0.0.tar.gz" ]
 }
 
+@test "fetch engine: a query filename behind a generic link names the asset" {
+	mocks
+	cat >"$MOCKS/curl" <<'EOF'
+#!/bin/sh
+# test mock: dl.filippo.io's "latest" chain ends at an Azure-backed
+# signed URL: an opaque asset ID in the path, the real name in the
+# query's Content-Disposition parameters (rscd / response-content-
+# disposition), URL-encoded as filename%3D...
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-w) printf 'https://release-assets.example.com/asset/28294fe9-2547-498c-8b18-b8b2f4354007?sp=r&se=2026-01-01&rscd=attachment%%3B+filename%%3Dage-v1.4.0-linux-amd64.tar.gz&response-content-disposition=attachment%%3B+filename%%3Dage-v1.4.0-linux-amd64.tar.gz\n'; exit 0 ;;
+	esac
+	shift
+done
+exit 0
+EOF
+	chmod +x "$MOCKS/curl"
+	run sh -c '. "$1"; fetch_url_name "https://dl.filippo.io/age/latest?for=linux/amd64"' sh "$LIB"
+	[ "$status" -eq 0 ]
+	[ "$output" = "age-v1.4.0-linux-amd64.tar.gz" ]
+}
+
+@test "fetch engine: an unencoded query filename names the asset too" {
+	mocks
+	cat >"$MOCKS/curl" <<'EOF'
+#!/bin/sh
+# test mock: the same shape with the value left unencoded
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-w) printf 'https://cdn.example.com/id/0f0f0f0f?content-disposition=attachment;+filename=age-v1.4.0-linux-arm64.tar.gz&x=y\n'; exit 0 ;;
+	esac
+	shift
+done
+exit 0
+EOF
+	chmod +x "$MOCKS/curl"
+	run sh -c '. "$1"; fetch_url_name "https://dl.filippo.io/age/latest?for=linux/arm64"' sh "$LIB"
+	[ "$status" -eq 0 ]
+	[ "$output" = "age-v1.4.0-linux-arm64.tar.gz" ]
+}
+
+@test "fetch engine: a CDN query without a filename keeps the generic name" {
+	mocks
+	cat >"$MOCKS/curl" <<'EOF'
+#!/bin/sh
+# test mock: opaque path, query carries no filename parameter at all
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-w) printf 'https://release-assets.example.com/asset/28294fe9-2547-498c-8b18-b8b2f4354007?sig=per-request\n'; exit 0 ;;
+	esac
+	shift
+done
+exit 0
+EOF
+	chmod +x "$MOCKS/curl"
+	run sh -c '. "$1"; fetch_url_name "https://example.com/latest"' sh "$LIB"
+	[ "$status" -eq 0 ]
+	[ "$output" = "latest" ]
+}
+
 @test "fetch engine: release identity drops the signed query string" {
 	mocks
 	cat >"$MOCKS/curl" <<'EOF'
