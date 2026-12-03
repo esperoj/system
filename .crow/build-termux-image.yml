@@ -16,7 +16,7 @@ variables:
     CI_COMMIT_SHA: ${CI_COMMIT_SHA}
     CI_COMMIT_BRANCH: ${CI_COMMIT_BRANCH}
     CI_COMMIT_TAG: ${CI_COMMIT_TAG}
-    REGISTRY_PROXY: cr.codefloe.com/
+    REGISTRY_PROXY: cr.codefloe.com
 
   base_args: &base_args
     <<: *common_build_args

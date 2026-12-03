@@ -1,7 +1,7 @@
 ARG REGISTRY_PROXY=""
 ARG DEBIAN_VERSION=13-slim
 
-FROM ${REGISTRY_PROXY}docker.io/library/debian:${DEBIAN_VERSION}
+FROM ${REGISTRY_PROXY}/docker.io/library/debian:${DEBIAN_VERSION}
 
 # One Debian image, two profiles: base (the tools layer) and dev (base +
 # the CLI toolchain). The build arg selects which profile bootstrap
