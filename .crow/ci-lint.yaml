@@ -11,15 +11,17 @@ when:
     branch: ${CI_REPO_DEFAULT_BRANCH}
 
 variables:
-  # Default runner pools; a workflow pins itself to one via `labels` below.
-  default_runner_amd64: &default_runner_amd64
-    platform: linux/amd64
-  default_runner_arm64: &default_runner_arm64
-    platform: linux/arm64
-
   debian_image: &debian_image "cr.codefloe.com/docker.io/library/debian:13-slim"
 
-labels: *default_runner_amd64
+# Run the same lint on both native runner pools: shellcheck and shfmt are
+# fetched for the agent's own architecture below.
+matrix:
+  platform:
+    - linux/amd64
+    - linux/arm64
+
+labels:
+  platform: ${platform}
 
 cache:
   # apt archive, redirected into the workspace via the
@@ -45,12 +47,15 @@ steps:
       - mkdir -p "$APT_CACHE/partial"
       - apt-get -o Dir::Cache::archives="$APT_CACHE" update -qq
       - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends make shellcheck curl ca-certificates
-      # linux_amd64 on purpose: this workflow is pinned to the amd64 runner.
       - |
+        case "$(uname -m)" in
+          aarch64 | arm64) shfmt_arch=arm64 ;;
+          *) shfmt_arch=amd64 ;;
+        esac
         if [ ! -x "$CI_WORKSPACE/.cache/shfmt/shfmt" ]; then
           mkdir -p "$CI_WORKSPACE/.cache/shfmt"
           curl -fsSLo "$CI_WORKSPACE/.cache/shfmt/shfmt" \
-            'https://github.com/mvdan/sh/releases/download/v3.8.0/shfmt_v3.8.0_linux_amd64'
+            "https://github.com/mvdan/sh/releases/download/v3.8.0/shfmt_v3.8.0_linux_${shfmt_arch}"
           chmod 0755 "$CI_WORKSPACE/.cache/shfmt/shfmt"
         fi
       - export PATH="$CI_WORKSPACE/.cache/shfmt:$PATH"

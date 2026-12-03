@@ -125,3 +125,16 @@ profiles_list() {
 	grep -q 'shellcheck' "$REPO_ROOT/modules/dev/dev.mk"
 	grep -q 'shfmt' "$REPO_ROOT/modules/dev/dev.mk"
 }
+
+@test "module fetch patterns ask the OS engine for the architecture" {
+	# The fetch engine substitutes {ARCH}/{XARCH}/{UARCH}, so a pattern
+	# hardcoding one architecture would silently break the other native
+	# runner (amd64 vs arm64). Upstreams that publish only one arch are
+	# guarded in their modules instead of pretending to match.
+	if grep -rnE --include='*.mk' \
+		'(install-tool|fetch-bin).*(amd64|x86_64|aarch64|arm64|x64)' \
+		"$REPO_ROOT/modules"; then
+		echo "hardcoded architecture in a module fetch pattern"
+		return 1
+	fi
+}

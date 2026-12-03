@@ -344,3 +344,32 @@ design to reduce those daily friction of syncing and backup. i currently ran .lo
   bootstraps `termux-dev`, all ending in the full suite. README, Makefile
   help, profile snippets, the layout tree and the CI/publishing docs were
   updated together.
+* DONE Make github actions also has publish to github container name is repo.
+  `ci.yml` grew a `publish` matrix and a `publish-manifest` job: on a push to
+  `main` or a manual run every image is built on its native runner and
+  pushed to `ghcr.io/<owner>/<repo>` as `base`, `dev`, `termux` and
+  `termux-dev` (per-arch tags first, then one manifest per plain tag), with
+  `packages: write`, `GITHUB_TOKEN` login, per-image GHA layer cache scopes
+  and `provenance: false` so `imagetools create` merges exactly the two
+  platform images. Pull requests still build and smoke-test the same
+  matrix but never publish.
+* DONE Make github actions to use $vars.default_runner abd $vars.default_runner_arm for arm related jobs
+  Every GitHub job now names its pool through repository variables —
+  `vars.default_runner` for amd64 and `vars.default_runner_arm` for arm64,
+  with the old `ubuntu-latest` / `bp-ubuntu-latest-arm64-2x` labels as
+  fallbacks — and the benchmark workflow's optional runner input defaults
+  to `vars.default_runner`. The suite itself is matrixed over both
+  architectures (lint, Debian root, rootless pubnix, Termux), and lint
+  downloads the shfmt matching the runner instead of the old hardcoded
+  `linux_amd64` binary. Crow's `.crow` CI workflows gained a `platform`
+  matrix feeding `labels: platform: ${platform}`, so the same lint,
+  docker-dev, pubnix-dev and termux-dev jobs run natively on either pool;
+  both Crow image workflows now publish an amd64 + arm64 buildx manifest.
+  The module audit found the fetch patterns already architecture-neutral
+  (`7zip`, `age`, `jq`, `rclone`, `restic`, `wireproxy`, `shfmt`,
+  `shellcheck`, PPSSPP and Anki cover arm64); only PCSX2 and Azahar have no
+  upstream arm Linux build, so their modules now refuse an arm host with
+  the reason instead of installing an unrunnable x86 AppImage. A module
+  test rejects any future hardcoded architecture in an install pattern,
+  and README documents the runner variables, GHCR tags and the multi-arch
+  image contract.

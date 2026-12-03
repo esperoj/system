@@ -14,15 +14,18 @@ when:
     branch: ${CI_REPO_DEFAULT_BRANCH}
 
 variables:
-  default_runner_amd64: &default_runner_amd64
-    platform: linux/amd64
-  default_runner_arm64: &default_runner_arm64
-    platform: linux/arm64
-
   # Omit `pull: true` so Crow uses its default pull behavior (caching the image locally).
   termux_image: &termux_image "cr.codefloe.com/docker.io/termux/termux-docker"
 
-labels: *default_runner_arm64
+# termux/termux-docker publishes both arm64 and amd64, so the same
+# commissioning runs natively on either pool.
+matrix:
+  platform:
+    - linux/arm64
+    - linux/amd64
+
+labels:
+  platform: ${platform}
 
 cache:
   - key: 'termux-apt-{{ arch }}-{{ checksum ".crow/ci-termux.yaml" }}'

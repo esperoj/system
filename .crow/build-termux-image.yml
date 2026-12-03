@@ -26,7 +26,9 @@ variables:
     PROFILE: termux-dev
 
   base_settings: &base_settings
-    platforms: "linux/arm64"
+    # Both Termux architectures are published as one manifest; the image
+    # itself is still built natively on the arm64 pool when scheduled here.
+    platforms: "linux/arm64,linux/amd64"
     dockerfile: Dockerfile.termux
     repo: codefloe.com/${CI_REPO}
     tag: termux

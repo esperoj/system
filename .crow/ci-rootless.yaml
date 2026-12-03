@@ -9,14 +9,17 @@ when:
     branch: ${CI_REPO_DEFAULT_BRANCH}
 
 variables:
-  default_runner_amd64: &default_runner_amd64
-    platform: linux/amd64
-  default_runner_arm64: &default_runner_arm64
-    platform: linux/arm64
-
   debian_image: &debian_image "cr.codefloe.com/docker.io/library/debian:13-slim"
 
-labels: *default_runner_amd64
+# The rootless pubnix rehearsal is architecture-neutral too: both pools
+# run the same commissioning and suite natively.
+matrix:
+  platform:
+    - linux/amd64
+    - linux/arm64
+
+labels:
+  platform: ${platform}
 
 cache:
   - key: 'apt-{{ arch }}-{{ checksum ".crow/ci-rootless.yaml" }}'

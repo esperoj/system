@@ -6,7 +6,7 @@ on:
       runner:
         description: "Runner label (defaults to vars.default_runner)"
         required: false
-        default: ubuntu-latest
+        default: ""
 
 concurrency:
   group: benchmark-${{ github.ref }}
@@ -15,7 +15,7 @@ concurrency:
 jobs:
   bench:
     name: Benchmark (${{ matrix.benchmark }})
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ inputs.runner || vars.default_runner || 'ubuntu-latest' }}
     timeout-minutes: 40
 
     strategy:
