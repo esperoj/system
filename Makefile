@@ -123,10 +123,15 @@ help:
 	echo ""
 	echo "Primary targets:"
 	echo "  base         Core profile: tools only, no secrets (every node)"
-	echo "  desktop      Debian desktop node (base + rest)"
-	echo "  phone        Termux mobile node (base + restic)"
-	echo "  pubnix       Rootless shared UNIX node"
+	echo "  desktop      Debian desktop node (base + dev + GUI)"
+	echo "  termux-base  Termux mobile node (base + restic; phone is an alias)"
+	echo "  termux-dev   Termux mobile node plus the CLI dev toolchain"
+	echo "  pubnix-base  Rootless shared UNIX node (base + cron + wireproxy)"
+	echo "  pubnix-dev   Rootless shared UNIX node plus the CLI dev toolchain"
 	echo "  docker-base  Container base image environment"
+	echo "  docker-dev   Container base plus the CLI dev toolchain"
+	echo "  phone        Alias for termux-base"
+	echo "  pubnix       Alias for pubnix-dev"
 	echo ""
 	echo "Secrets (after the vault arrives):"
 	echo "  vault        Apply vault modules (VAULT_MODULES, default ssh base git rclone)"
@@ -174,7 +179,7 @@ test-emacs:
 	@if command -v emacs >/dev/null 2>&1; then
 	    emacs -Q --batch -l tests/emacs/run-tests.el
 	else
-	    echo "test-emacs: emacs not found; install emacs-nox or the phone profile first" >&2
+	    echo "test-emacs: emacs not found; install emacs-nox or the termux-base profile first" >&2
 	    exit 1
 	fi
 

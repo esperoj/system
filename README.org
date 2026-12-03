@@ -8,17 +8,17 @@
 
 One plain-text repository that commissions and maintains the same personal computing environment on every node — for decades, without platform lock-in, vendor fatigue, or maintenance burden. Pragmatic, not ideological.
 
-| Node      | Host                 | Profile       | Privilege                |
+| Node      | Host                 | Profile                  | Privilege                |
 
-|-----------+----------------------+---------------+--------------------------|
+|-----------+----------------------+--------------------------+--------------------------|
 
-| PC        | Debian 13+           | ~desktop~     | user + sudo              |
+| PC        | Debian 13+           | ~desktop~                | user + sudo              |
 
-| Phone     | Android / Termux     | ~phone~       | user, no root            |
+| Phone     | Android / Termux     | ~termux-base~ (~phone~)  | user, no root            |
 
-| Pubnix    | shared rootless UNIX | ~pubnix~      | user only                |
+| Pubnix    | shared rootless UNIX | ~pubnix-base~ / ~pubnix-dev~ | user only            |
 
-| Container | Debian 13-slim image | ~docker-base~ | user + passwordless sudo |
+| Container | Debian 13-slim image | ~docker-base~ / ~docker-dev~ | user + passwordless sudo |
 
 A fresh node must be commissionable from nothing but a login: either an SSH agent forwarded from a trusted machine, or one encrypted seed file carried over by hand.
 
@@ -102,9 +102,18 @@ base: sys-pkgs $(BASE_MODULES)
 #+end_src
 
 #+begin_src makefile
-PHONE_MODULES := base restic            # everything else comes with base
+# Every environment has a base half and a dev half. The dev half is
+# exactly its base plus the CLI toolchain; GUI tools stay in desktop.
+DOCKER_BASE_MODULES := base wireproxy
+DOCKER_DEV_MODULES  := docker-base dev
+PUBNIX_BASE_MODULES := base crontab wireproxy
+PUBNIX_DEV_MODULES  := pubnix-base dev
+TERMUX_BASE_MODULES := base restic
+TERMUX_DEV_MODULES  := termux-base dev
 DESKTOP_MODULES := base restic dev anki keepassxc firefox emacs xclip wireproxy fcitx
 #+end_src
+
+~phone~ is an alias for ~termux-base~, and the old ~pubnix~ goal remains an alias for ~pubnix-dev~ — the profile it used to describe. The container images follow the same split: ~system:base~ / ~system:dev~ for Debian, ~system:termux~ / ~system:termux-dev~ for Termux.
 
 Make expands prerequisites lazily, so ~$(BASE_MODULES)~ at rule time is exactly what was included. Nothing listed twice.
 
@@ -173,7 +182,7 @@ Uninstalling a module others build on (~stow~) simply breaks them loudly; uninst
 | ~sudo~ on PATH             | prefix the command with ~sudo~                             |
 | neither (rootless host)    | loud skip, exit 0 — fetch fallbacks take over              |
 
-Machine identity is the one variable worth exporting: ~MACHINE_TYPE~ (~pubnix~, ~phone~, ~desktop~, ~docker-base~). It reaches every context without probing: profile makefiles export it from their goal, ~bootstrap~ from its first argument, a login shell from =~/.config/env/<machine>.env=, and CI or ~docker run -e~ set it directly. ~lib.sh~ resolves it once per script — explicit environment first, then the env files — so make recipes, cron and one-shot ~ssh~ see the same identity a login shell does. ~bootstrap~ still does not second-guess the model: it hands package work to ~install-sys-pkg~ and only dies clearly when the host cannot provide GNU make.
+Machine identity is the one variable worth exporting: ~MACHINE_TYPE~ (~pubnix~, ~termux~, ~desktop~, ~docker-base~). It reaches every context without probing: profile makefiles export it from their goal, ~bootstrap~ from its first argument, a login shell from =~/.config/env/<machine>.env=, and CI or ~docker run -e~ set it directly. ~lib.sh~ resolves it once per script — explicit environment first, then the env files — so make recipes, cron and one-shot ~ssh~ see the same identity a login shell does. ~bootstrap~ still does not second-guess the model: it hands package work to ~install-sys-pkg~ and only dies clearly when the host cannot provide GNU make.
 
 ** install-sys-pkg (dual-mode installer)
 
@@ -378,20 +387,24 @@ This is why ~docker-base~ (and any profile) is secret-optional: in a disposable 
 .
 ├── bootstrap                  # zero-to-Make primer; delegates to install-sys-pkg
 ├── Makefile                   # DAG builder, package-set-keyed stamps
-├── Dockerfile                 # Debian 13-slim container image
+├── Dockerfile                 # Debian 13-slim images (base + dev)
+├── Dockerfile.termux          # Termux images (base + dev)
 ├── README.org                 # this document
 ├── docs/                      # long-form guides (zram, email notify + inbox rules)
-├── .github/workflows/ci.yml   # lint + test + debian image + rootless + termux
+├── .github/workflows/ci.yml   # lint + dev bootstraps (docker, rootless, termux) + images
 ├── .github/workflows/benchmark.yml # manual runner benchmark (YABS + NWS)
-├── .crow/publish.yaml         # codefloe image publish
+├── .crow/build-image.yml      # codefloe image build/publish (four tags)
 ├── modules/
 │   ├── base/                  # core profile: the tools layer
 │   ├── bin/                   # dot, vault, sync, batch-run, install-sys-pkg, install-tool, fetch-bin, completion, ...
 │   ├── lib/                   # lib.sh (single shared shell library)
 │   ├── vault/                 # secrets layer (VAULT_MODULES default lives here)
-│   ├── crontab/ desktop/ dev/ docker-base/ env/ fcitx/
+│   ├── crontab/ desktop/ dev/ env/ fcitx/
+│   ├── docker-base/ docker-dev/
+│   ├── pubnix-base/ pubnix-dev/ phone/ pubnix/  # phone aliases termux-base; pubnix aliases pubnix-dev
+│   ├── termux-base/ termux-dev/
 │   ├── emacs/                 # init.el thin loader + lisp/ feature modules
-│   ├── phone/ pubnix/ recipes/ shell/ ssh/ stow/ wireproxy/
+│   ├── recipes/ shell/ ssh/ stow/ wireproxy/
 │   ├── pcsx2/ ppsspp/ azahar/ # on-demand emulators (not in any profile)
 ├── tests/                     # bats suite: make test (make dev installs the runner)
 │   ├── emacs/                 # ERT suite: make test-emacs (emacs --batch)
@@ -463,7 +476,7 @@ On the pubnix, commission normally, then clone the vault through the forwarded a
 #+begin_src sh
 git clone https://github.com/esperoj/system.git ~/projects/system
 cd ~/projects/system
-./bootstrap pubnix              # completes; vault step skips loudly
+./bootstrap pubnix-dev        # completes; vault step skips loudly
 vault init git@codefloe.com:esperoj/vault.git
 make vault                      # stows the vault's SSH keys onto this host
 #+end_src
@@ -506,7 +519,7 @@ pkg update && pkg install -y git
 termux-setup-storage            # needed for /sdcard backups and workspace
 git clone https://github.com/esperoj/system.git ~/projects/system
 cd ~/projects/system
-./bootstrap phone
+./bootstrap termux-base         # `phone` is kept as an alias for this goal
 
 bring the vault over — cold seed is the natural path on a phone:
 
@@ -517,7 +530,7 @@ vault init && make vault
 exec bash -l
 #+end_src
 
-Nothing else is needed beforehand: the Termux app starts every session through ~login~, which preloads ~termux-exec~ (its ~execve()~ hook rewrites ~#!/bin/sh~ shebangs to the Termux prefix) before starting the shell, and ~bootstrap~ installs ~make~ itself through ~install-sys-pkg~ the first time it is missing. CI reproduces the phone inside ~termux/termux-docker~ the same way: the whole commissioning script runs through ~login -c~, the exact entry point a device uses. (The image starts ~bash~ without the preload, and exporting ~LD_PRELOAD~ mid-script comes too late — the hook must live in the process that calls ~execve~, so it has to be set before the shell starts.)
+Nothing else is needed beforehand: the Termux app starts every session through ~login~, which preloads ~termux-exec~ (its ~execve()~ hook rewrites ~#!/bin/sh~ shebangs to the Termux prefix) before starting the shell, and ~bootstrap~ installs ~make~ itself through ~install-sys-pkg~ the first time it is missing. CI reproduces the phone inside ~termux/termux-docker~ the same way, bootstrapping ~termux-dev~ so the full suite runs there: the whole commissioning script runs through ~login -c~, the exact entry point a device uses. (The image starts ~bash~ without the preload, and exporting ~LD_PRELOAD~ mid-script comes too late — the hook must live in the process that calls ~execve~, so it has to be set before the shell starts.)
 
 ** Pubnix (shared rootless UNIX)
 
@@ -527,22 +540,29 @@ Expectations, honestly: you have no root, and nothing to configure — the machi
 ssh -A user@pubnix.example      # Method 2; or carry a seed (Method 1)
 git clone https://github.com/esperoj/system.git ~/projects/system
 cd ~/projects/system
-./bootstrap pubnix              # no SUDO=echo, no exports, nothing
+./bootstrap pubnix-dev          # rootless base + CLI toolchain; `pubnix` aliases it
 vault init git@codefloe.com:esperoj/vault.git   # via the forwarded agent
 make vault
 exec bash -l
 #+end_src
 
-=~/.profile= handles pubnix quirks (per-host ~TMPDIR~, python paths) and exports ~MACHINE_TYPE~ from =~/.config/env/pubnix.env~. crontab availability depends on the host's policy.
+Use ~pubnix-base~ when the host should only get the rootless essentials (no CLI dev toolchain). =~/.profile= handles pubnix quirks (per-host ~TMPDIR~, python paths) and exports ~MACHINE_TYPE~ from =~/.config/env/pubnix.env~. crontab availability depends on the host's policy.
 
-** Container (docker-base)
+** Containers (docker-base / docker-dev, termux-base / termux-dev)
 
 #+begin_src sh
 docker build -t system:base .
+docker build --build-arg PROFILE=docker-dev -t system:dev .
 docker run -it --rm system:base
+docker run -it --rm system:dev
+
+docker build -f Dockerfile.termux -t system:termux .
+docker build -f Dockerfile.termux --build-arg PROFILE=termux-dev -t system:termux-dev .
 #+end_src
 
-The image self-identifies through ~MACHINE_TYPE=docker-base~ and runs ~./bootstrap docker-base~ at build time as non-root user ~esperoj~, who holds passwordless sudo for ad-hoc installs — a container-only convenience for disposable environments. NOPASSWD has no place on a persistent host. No secrets are baked in: ~.vault~, ~.age~, and ~vault-seed~ are docker-ignored; the vault step skips loudly in the build log by design. Want only the tools in a container? That is exactly what this profile is — commission the vault inside a running container with Method 1 or 2 if needed. Want to rehearse a pubnix instead? ~docker run -e MACHINE_TYPE=pubnix -it system:base~ — machine identity is an environment variable, so the image's passwordless sudo is ignored exactly as the shared host's sudo is.
+The Debian image self-identifies through ~MACHINE_TYPE=docker-base~ and runs ~./bootstrap ${PROFILE}~ at build time as non-root user ~esperoj~, who holds passwordless sudo for ad-hoc installs — a container-only convenience for disposable environments. NOPASSWD has no place on a persistent host. The Termux image is the same idea on top of ~termux/termux-docker~: a root phase settles ~getprop~ and the direct ~termux-exec~ preload, then the profile runs as uid 1000. ~system:base~ / ~system:termux~ carry the tools layer; ~system:dev~ / ~system:termux-dev~ add the CLI dev toolchain (and are what CI bootstraps before running ~make test~). GUI tools are never part of the dev images; they belong to ~desktop~.
+
+No secrets are baked in: ~.vault~, ~.age~, and ~vault-seed~ are docker-ignored; the vault step skips loudly in the build log by design. Want only the tools in a container? That is exactly what the base profiles are — commission the vault inside a running container with Method 1 or 2 if needed. Want to rehearse a pubnix instead? ~docker run -e MACHINE_TYPE=pubnix -it system:base~ — machine identity is an environment variable, so the image's passwordless sudo is ignored exactly as the shared host's sudo is.
 
 ** Verification checklist (every node)
 
@@ -559,7 +579,7 @@ make -n desktop                 # inspect the graph without running it
 #+begin_src sh
 cd ~/projects/system
 git pull --rebase
-make desktop                    # or phone / pubnix / docker-base
+make desktop                    # or termux-base / pubnix-dev / docker-dev
 make update                     # refresh tools + re-apply, skips intact
 make test                      # bats + Emacs ERT, after `make dev` once
 dot prune                       # after pulls that removed files
@@ -613,12 +633,14 @@ GitHub Actions (~.github/workflows/ci.yml~) exercises the system on every push t
 | Job             | What it proves                                                      |
 |-----------------+--------------------------------------------------------------------------------------------------------|
 | ~lint~          | shellcheck + shfmt pass on every script                                                                 |
-| ~test~          | the bats suite (pinned bats-core): module contracts and CLI behaviour, hermetic — sandbox HOMEs, mocked tools, zero network, immune to the terminal it is launched from (the suite runs once more on a pty through ~script~ under a timeout, so a prompt that would hang a human's ~make test~ fails CI instead); plus the Emacs ERT suite (batch, temporary ~user-emacs-directory~, no startup network) |
-| ~debian-image~  | ~docker build~ of the Dockerfile; CLIs and ~dot ls~ inside the image |
-| ~debian-rootless~ | a pubnix simulation: unprivileged user, ~sudo~ and ~cron~ present but never reached — ~MACHINE_TYPE=pubnix~ loud skip (goal export, then env file), user-local fetch fallbacks, standalone ~install-sys-pkg~ verified rootless, then ~make update~ proving the no-op path (records compared, nothing re-downloaded) |
-| ~termux~        | the full phone profile commissioned inside ~termux/termux-docker~ (with ~termux-exec~ preloaded, as on a device), then a no-op re-run and ~make update~ |
+| ~dev-root~      | ~./bootstrap docker-dev~ as root in a Debian container, then the full ~make test~ suite (including the ERT half) and the pty re-run that catches a prompt which would hang a human |
+| ~dev-rootless~  | a pubnix simulation: unprivileged user, ~sudo~ and ~cron~ present but never reached — ~MACHINE_TYPE=pubnix~ loud skip (goal export, then env file), user-local fetch fallbacks, standalone ~install-sys-pkg~ verified rootless, then ~make update~ proving the no-op path (records compared, nothing re-downloaded) and the full suite |
+| ~dev-termux~    | ~termux-dev~ commissioned inside ~termux/termux-docker~ (with ~termux-exec~ preloaded, as on a device), then ~make update~ and the full suite |
+| ~images~        | a matrix that builds ~system:base~, ~system:dev~, ~system:termux~ and ~system:termux-dev~; the dev images are smoke-checked for the toolchain they promise |
 
-Image publishing to the codefloe registry stays in ~.crow/publish.yaml~ (cron/manual).
+The three dev bootstraps are the test strategy: each environment proves both commissioning and the suite, so a job is never "build only" or "test only". The image matrix is the publishing rehearsal — the same Dockerfiles and build args Crow uses.
+
+Image publishing to the codefloe registry lives in ~.crow/build-image.yml~ (Debian ~system:base~ / ~system:dev~) and ~.crow/build-termux-image.yml~ (Termux ~system:termux~ / ~system:termux-dev~), on cron/manual.
 
 Every job that installs packages carries a cache beside it, on both CIs, under the same scheme: the apt archive — Termux's own included — is redirected into the workspace under keys that roll with the file that lists the packages (restore-keys bridge the roll with the previous archive), and the pinned bats and shfmt binaries sit under immutable keys, downloaded once and restored forever after. The termux jobs answer ~getprop~ themselves: the image ships no ~getprop~ applet and no Termux app to export the level, so the step's root phase installs a ~#!/system/bin/getprop~ stub reporting the Android level the image's aosp-libs were built for — Android 7, below the level where termux-exec would wrap exec through the system linker — keeping the direct ~LD_PRELOAD~ variant that works in the container; ~ANDROID__BUILD_VERSION_SDK~ is deliberately kept out of the environment, which ~libtermux-exec~ itself reads in every process.
 
@@ -633,7 +655,7 @@ A new warning is fixed, or it joins this list with a justification. Silence is n
 
 ** The test suite
 
-~make test~ runs two suites over the repository. bats covers the module contract (every module has its guarded makefile, and every goal plus both ~-update~ / ~-uninstall~ verbs parses through the goal-driven inclusion) and the behaviour of the CLIs — ~dot~ against a real stow in a sandbox HOME, ~vault~ against git, the privilege and PATH rules of the installers, lib.sh's engines behind a mocked ~uname~, the completion CLI behind mocked tools, the repo-sync CLI ~sync~ against sandbox git repos, the shell module's ~.profile~ sourcing every user completion into interactive bash, and ~batch-run~'s joblog/resume/retry/shard contract over GNU parallel. ERT (~make test-emacs~) covers the Emacs configuration: the loader stays thin, the optional packages stay unloaded, the documented bindings exist, the package network entry points are never called during startup, and the venv/fold commands behave. Every test is hermetic: a disposable HOME, PATH mocks, no network — and hermetic includes the login shell the suite runs from: the sandbox drops the environment this very system exports (~VAULT_ROOT~ from base.env, the ~SMTP_*~ / ~MAIL_*~ mail settings, the ~SYNC_*~ overrides) and pins git's config discovery into the disposable HOME (~GIT_CONFIG_GLOBAL~, ~GIT_CONFIG_SYSTEM=/dev/null~, ~GIT_TERMINAL_PROMPT=0~), so a commissioned shell cannot point a test at the real vault, send a real notification, or inherit a real gpgsign, and the sync suite pins the cron behaviour (~SYNC_INTERACTIVE=0~ in its setup, the interactive tests override it per command), so the terminal the suite is launched from can never reach the watch-repo prompt. The runners are the tools ~make dev~ guarantees on every node the dev module runs on; CI pins bats-core 1.14.0 beside ~make lint~, installs GNU ~parallel~ for the ~batch-run~ contract, and ~emacs-nox~ for the ERT suite. The suite already paid for itself once: parsing every module goal at once exposed a double read of vault.mk — the include-once guard now lives inside ~include-module~.
+~make test~ runs two suites over the repository. bats covers the module contract (every module has its guarded makefile, and every goal plus both ~-update~ / ~-uninstall~ verbs parses through the goal-driven inclusion) and the behaviour of the CLIs — ~dot~ against a real stow in a sandbox HOME, ~vault~ against git, the privilege and PATH rules of the installers, lib.sh's engines behind a mocked ~uname~, the completion CLI behind mocked tools, the repo-sync CLI ~sync~ against sandbox git repos, the shell module's ~.profile~ sourcing every user completion into interactive bash, and ~batch-run~'s joblog/resume/retry/shard contract over GNU parallel. ERT (~make test-emacs~) covers the Emacs configuration: the loader stays thin, the optional packages stay unloaded, the documented bindings exist, the package network entry points are never called during startup, and the venv/fold commands behave. Every test is hermetic: a disposable HOME, PATH mocks, no network — and hermetic includes the login shell the suite runs from: the sandbox drops the environment this very system exports (~VAULT_ROOT~ from base.env, the ~SMTP_*~ / ~MAIL_*~ mail settings, the ~SYNC_*~ overrides) and pins git's config discovery into the disposable HOME (~GIT_CONFIG_GLOBAL~, ~GIT_CONFIG_SYSTEM=/dev/null~, ~GIT_TERMINAL_PROMPT=0~), so a commissioned shell cannot point a test at the real vault, send a real notification, or inherit a real gpgsign, and the sync suite pins the cron behaviour (~SYNC_INTERACTIVE=0~ in its setup, the interactive tests override it per command), so the terminal the suite is launched from can never reach the watch-repo prompt. The runners are the tools ~make dev~ guarantees on every node the dev module runs on; CI bootstraps ~docker-dev~, ~pubnix-dev~ and ~termux-dev~ and runs the same suite in each — bats comes from the distro package or the pinned bats-core 1.14.0 fallback, GNU ~parallel~ is host-provided where the batch contract needs it, and ~emacs-nox~ is installed only in the root Debian environment for ERT. The profile tests also pin the new split: every ~<env>-dev~ profile is exactly its ~<env>-base~ plus ~dev~, the base halves stay dev-free, ~phone~ aliases ~termux-base~, the old ~pubnix~ goal aliases ~pubnix-dev~, and the backup recipe accepts the ~termux~ identity. The suite already paid for itself once: parsing every module goal at once exposed a double read of vault.mk — the include-once guard now lives inside ~include-module~.
 
 · Host support, honestly
 

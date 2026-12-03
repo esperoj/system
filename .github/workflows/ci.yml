@@ -40,109 +40,86 @@ jobs:
           sudo install -m0755 "$PWD/.cache/shfmt/shfmt" /usr/local/bin/shfmt
       - run: make lint
 
-  test:
-    name: Test (bats-core + Emacs ERT)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@main
-      - name: Restore the apt archive cache
-        uses: actions/cache@main
-        with:
-          path: .cache/apt
-          key: apt-test-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
-          restore-keys: |
-            apt-test-${{ runner.arch }}-
-      - name: Restore the bats installation
-        uses: actions/cache@main
-        with:
-          path: .cache/bats
-          key: bats-v1.14.0-${{ runner.arch }}
-      - name: Install test dependencies
-        run: |
-          mkdir -p "$PWD/.cache/apt/partial"
-          sudo apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
-          sudo apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq stow parallel emacs-nox
-          sudo chown -R "$(id -u):$(id -g)" "$PWD/.cache/apt"
-          if [ ! -x "$PWD/.cache/bats/bin/bats" ]; then
-            mkdir -p "$PWD/.cache/bats"
-            curl -fsSLo /tmp/bats.tgz https://github.com/bats-core/bats-core/archive/refs/tags/v1.14.0.tar.gz
-            tar -xzf /tmp/bats.tgz -C /tmp
-            bash /tmp/bats-core-1.14.0/install.sh "$PWD/.cache/bats"
-          fi
-          echo "$PWD/.cache/bats/bin" >> "$GITHUB_PATH"
-      - run: make test
-      - name: The suite never waits on a terminal
-        run: timeout 600 script -qec "bats --formatter tap tests" /dev/null
-
-  debian-image:
-    name: Debian image (docker-base profile)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@main
-      - name: Build image
-        run: docker build -t system:base .
-      - name: Smoke test
-        run: |
-          docker run --rm system:base bash -lc '
-            command -v dot vault install-sys-pkg fetch-bin install-tool stow
-            dot ls
-          '
-
-  debian-rootless:
-    name: Debian rootless (pubnix simulation)
+  dev-root:
+    name: Dev bootstrap (Debian root)
     runs-on: ubuntu-latest
     container: debian:13-slim
     steps:
       # The container has no git until we install it, so actions/checkout
-      # cannot run before the apt step. That means hashFiles(...) is empty
-      # at cache-restore time, so the key is a static version: bump the
-      # "-v1" suffix when the package list below changes.
-      #
-      # actions/checkout with the default clean: true runs `git clean -ffdx`
-      # which deletes untracked directories -- including the .cache/apt we
-      # just populated. clean: false preserves it.
-      #
-      # The container runs as root, while the host-side actions/cache tar
-      # runs as the unprivileged runner user. archives/partial and
-      # archives/lock are created 700/600 by apt; chmod makes them
-      # readable so the cache save succeeds.
+      # cannot run before the apt step. hashFiles(...) is therefore empty
+      # at cache-restore time; the key is a static version.
       - name: Restore the apt archive cache
         uses: actions/cache@main
         with:
           path: .cache/apt
-          key: apt-rootless-${{ runner.arch }}-v1
+          key: apt-dev-root-${{ runner.arch }}-v1
           restore-keys: |
-            apt-rootless-${{ runner.arch }}-
+            apt-dev-root-${{ runner.arch }}-
       - name: Install host-provided tools
         run: |
           mkdir -p "$PWD/.cache/apt/partial"
           apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
           apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq --no-install-recommends \
-            git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron
+            git make curl perl ca-certificates unzip xz-utils bzip2 bsdutils
           chmod -R a+rX "$PWD/.cache/apt"
       - uses: actions/checkout@main
         with:
           clean: false
-      - name: Commission pubnix profile as an unprivileged user
+      - name: Bootstrap the dev profile as root
+        run: ./bootstrap docker-dev
+      - name: Install the ERT dependency
+        run: apt-get install -y -qq --no-install-recommends emacs-nox
+      - name: Run the suite
+        run: make test
+      - name: The suite never waits on a terminal
+        run: timeout 600 script -qec "bats --formatter tap tests" /dev/null
+
+  dev-rootless:
+    name: Dev bootstrap (Debian rootless / pubnix)
+    runs-on: ubuntu-latest
+    container: debian:13-slim
+    steps:
+      - name: Restore the apt archive cache
+        uses: actions/cache@main
+        with:
+          path: .cache/apt
+          key: apt-dev-rootless-${{ runner.arch }}-v1
+          restore-keys: |
+            apt-dev-rootless-${{ runner.arch }}-
+      - name: Install host-provided tools
+        run: |
+          mkdir -p "$PWD/.cache/apt/partial"
+          apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
+          apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq --no-install-recommends \
+            git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron parallel
+          chmod -R a+rX "$PWD/.cache/apt"
+      - uses: actions/checkout@main
+        with:
+          clean: false
+      - name: Bootstrap pubnix-dev as an unprivileged user
         run: |
           useradd -m tester
           chown -R tester:tester "$PWD"
           printf '%s\n' \
             'set -eu' \
             'cd "$1"' \
-            './bootstrap pubnix' \
-            'make pubnix' \
+            './bootstrap pubnix-dev' \
+            'make pubnix-dev' \
             'export PATH="$HOME/.local/bin:$PATH"' \
             'command -v dot vault jq rclone age 7z stow wireproxy' \
             'dot ls' \
+            '# Machine identity must hold outside make too: nothing here' \
+            '# exports MACHINE_TYPE, so the standalone installer has to' \
+            '# find it in ~/.config/env/pubnix.env, stowed a moment ago.' \
             'out=$(install-sys-pkg ripgrep 2>&1) || { printf "%s\n" "$out"; exit 1; }' \
             'printf "%s\n" "$out" | grep -q "MACHINE_TYPE=pubnix" || { printf "%s\n" "$out"; exit 1; }' \
             'make update' \
+            'make test' \
             > /tmp/verify.sh
           su tester -c "sh /tmp/verify.sh '$PWD'"
 
-  termux:
-    name: Termux (phone profile)
+  dev-termux:
+    name: Dev bootstrap (Termux)
     runs-on: bp-ubuntu-latest-arm64-2x
     steps:
       - uses: actions/checkout@main
@@ -150,10 +127,10 @@ jobs:
         uses: actions/cache@main
         with:
           path: .cache/termux-apt
-          key: termux-apt-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          key: termux-apt-dev-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
           restore-keys: |
-            termux-apt-${{ runner.arch }}-
-      - name: Commission phone profile in Termux
+            termux-apt-dev-${{ runner.arch }}-
+      - name: Bootstrap termux-dev in Termux
         run: |
           mkdir -p "$PWD/.cache/termux-apt"
           docker run --rm -v "$PWD:/src:ro" \
@@ -188,12 +165,67 @@ jobs:
                 mkdir -p ~/projects/system
                 cp -a /src/. ~/projects/system/
                 cd ~/projects/system
-                ./bootstrap phone
-                make phone
+                ./bootstrap termux-dev
+                make termux-dev
                 export PATH=\"\$HOME/.local/bin:\$PATH\"
-                command -v dot vault jq rclone restic age 7z stow
+                command -v dot vault jq rclone restic age 7z stow bats
                 dot ls
                 make update
+                make test
               "
             '
           sudo chown -R "$(id -u):$(id -g)" "$PWD/.cache/termux-apt"
+
+  images:
+    name: Image (${{ matrix.image }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: base
+            dockerfile: Dockerfile
+            profile: docker-base
+            runner: ubuntu-latest
+            kind: debian
+          - image: dev
+            dockerfile: Dockerfile
+            profile: docker-dev
+            runner: ubuntu-latest
+            kind: debian
+          - image: termux
+            dockerfile: Dockerfile.termux
+            profile: termux-base
+            runner: bp-ubuntu-latest-arm64-2x
+            kind: termux
+          - image: termux-dev
+            dockerfile: Dockerfile.termux
+            profile: termux-dev
+            runner: bp-ubuntu-latest-arm64-2x
+            kind: termux
+    steps:
+      - uses: actions/checkout@main
+      - name: Build image
+        run: |
+          docker build -f "${{ matrix.dockerfile }}" \
+            --build-arg PROFILE="${{ matrix.profile }}" \
+            -t "system:${{ matrix.image }}" .
+      - name: Smoke test
+        run: |
+          if [ "${{ matrix.kind }}" = termux ]; then
+            docker run --rm "system:${{ matrix.image }}" sh -c '
+              command -v dot vault jq rclone restic age 7z stow
+              dot ls
+            '
+            if [ "${{ matrix.image }}" = termux-dev ]; then
+              docker run --rm "system:termux-dev" sh -c 'command -v bats shellcheck shfmt'
+            fi
+          else
+            docker run --rm "system:${{ matrix.image }}" bash -lc '
+              command -v dot vault install-sys-pkg fetch-bin install-tool stow
+              dot ls
+            '
+            if [ "${{ matrix.image }}" = dev ]; then
+              docker run --rm "system:dev" bash -lc 'command -v bats shellcheck shfmt'
+            fi
+          fi

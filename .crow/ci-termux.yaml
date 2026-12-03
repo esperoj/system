@@ -1,5 +1,6 @@
-# Termux (phone profile) — runs directly inside the step container without
-# privileged mode or Docker-in-Docker.
+# Dev bootstrap (Termux) — runs directly inside the step container without
+# privileged mode or Docker-in-Docker. Bootstraps termux-dev and then runs
+# the full suite as the unprivileged `system` user.
 #
 # Speed: the apt archive lands in the workspace cache the same way the
 # Debian workflows do it, so a warm run downloads nothing but the index
@@ -29,7 +30,7 @@ cache:
     paths: [".cache/apt"]
 
 steps:
-  "Termux (phone profile)":
+  "Dev bootstrap (Termux)":
     image: *termux_image
     entrypoint:
       - /system/bin/sh
@@ -101,12 +102,13 @@ steps:
           'printf "Dir::Cache::archives \"%s\";\n" "$WS/.cache/apt" > "$WS/.cache/apt/apt.conf"' \
           'export APT_CONFIG="$WS/.cache/apt/apt.conf"' \
           'cd "$HOME/projects/system"' \
-          './bootstrap phone' \
-          'make phone' \
+          './bootstrap termux-dev' \
+          'make termux-dev' \
           'export PATH="$HOME/.local/bin:$PATH"' \
-          'command -v dot vault jq rclone restic age 7z stow' \
+          'command -v dot vault jq rclone restic age 7z stow bats' \
           'dot ls' \
           'make update' \
+          'make test' \
           > /tmp/verify.sh
         chmod 0755 /tmp/verify.sh
         # Run as the unprivileged `system` user with every variable pinned

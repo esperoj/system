@@ -1,4 +1,4 @@
-name: Build image
+name: Build Debian images
 
 when:
   - event: pull_request
@@ -12,17 +12,27 @@ labels:
 variables:
   build_plugin: &build_plugin "codefloe.com/crow-plugins/docker-buildx"
 
-  build_args: &build_args
+  common_build_args: &common_build_args
     CI_COMMIT_SHA: ${CI_COMMIT_SHA}
     CI_COMMIT_BRANCH: ${CI_COMMIT_BRANCH}
     CI_COMMIT_TAG: ${CI_COMMIT_TAG}
     REGISTRY_PROXY: cr.codefloe.com/
 
-  base_buildx_settings: &base_buildx_settings
+  base_args: &base_args
+    <<: *common_build_args
+    PROFILE: docker-base
+  dev_args: &dev_args
+    <<: *common_build_args
+    PROFILE: docker-dev
+
+  base_settings: &base_settings
     platforms: "linux/amd64"
     dockerfile: Dockerfile
     repo: codefloe.com/${CI_REPO}
     tag: base
+  dev_settings: &dev_settings
+    <<: *base_settings
+    tag: dev
 
   login_setting: &login_setting
     - registry: https://codefloe.com
@@ -30,28 +40,48 @@ variables:
       password:
         from_secret: codefloe_token
 
+  dry_run_when: &dry_run_when
+    - event: pull_request
+    - event: [push, cron]
+      branch: ${CI_REPO_DEFAULT_BRANCH}
+    - event: manual
+      evaluate: 'push != "true"'
+
+  publish_when: &publish_when
+    - event: manual
+      evaluate: 'push == "true"'
+
 steps:
-  "Dry-run build":
+  "Dry-run base":
     image: *build_plugin
     settings:
-      <<: *base_buildx_settings
-      build_args: *build_args
+      <<: *base_settings
+      build_args: *base_args
       repo: test
       dry_run: true
-    when:
-      - event: pull_request
-      - event: [push, cron]
-        branch: ${CI_REPO_DEFAULT_BRANCH}
-      - event: manual
-        evaluate: 'push != "true"'
+    when: *dry_run_when
 
-  "Publish image":
+  "Dry-run dev":
     image: *build_plugin
     settings:
-      <<: *base_buildx_settings
-      logins: *login_setting
-      build_args: *build_args
-    when:
-      - event: manual
-        evaluate: 'push == "true"'
+      <<: *dev_settings
+      build_args: *dev_args
+      repo: test
+      dry_run: true
+    when: *dry_run_when
 
+  "Publish base":
+    image: *build_plugin
+    settings:
+      <<: *base_settings
+      build_args: *base_args
+      logins: *login_setting
+    when: *publish_when
+
+  "Publish dev":
+    image: *build_plugin
+    settings:
+      <<: *dev_settings
+      build_args: *dev_args
+      logins: *login_setting
+    when: *publish_when

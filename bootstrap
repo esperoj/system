@@ -43,7 +43,10 @@ fi
 # recipes; bootstrap does it earlier so the make-provisioning call above
 # (install-sys-pkg) already behaves rootless on a pubnix.
 case "${1:-}" in
-pubnix | phone | desktop | docker-base) export MACHINE_TYPE="$1" ;;
+pubnix | pubnix-base | pubnix-dev) export MACHINE_TYPE=pubnix ;;
+phone | termux | termux-base | termux-dev) export MACHINE_TYPE=termux ;;
+desktop) export MACHINE_TYPE=desktop ;;
+docker-base | docker-dev) export MACHINE_TYPE=docker-base ;;
 esac
 
 echo ":: bootstrap complete; handing off to '$MAKE_BIN $*'"

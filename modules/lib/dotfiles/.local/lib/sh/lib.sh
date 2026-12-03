@@ -55,7 +55,8 @@ export OS DISTRO ARCH XARCH UARCH
 unset _uname_s _uname_m
 
 # --- Machine engine ----------------------------------------------------
-# MACHINE_TYPE names the node's role (pubnix, desktop, phone, docker-base).
+# MACHINE_TYPE names the node's role (pubnix, desktop, termux,
+# docker-base).
 # Precedence, stated once:
 #   1. an explicit environment value always wins (make goals export it,
 #      CI and `docker run -e` set it, an ad-hoc shell can override it);

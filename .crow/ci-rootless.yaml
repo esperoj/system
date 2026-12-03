@@ -1,7 +1,7 @@
-# Debian rootless (pubnix simulation) — ported from
-# .github/workflows/ci.yml (job: debian-rootless), which ran inside a
-# debian:13-slim container. The step container plays that role here; the
-# whole commissioning runs as the unprivileged `tester` user.
+# Dev bootstrap (Debian rootless / pubnix) — the Crow twin of the GitHub
+# dev-rootless job. The step container plays the shared host; the whole
+# commissioning runs as the unprivileged `tester` user, bootstrapping
+# pubnix-dev and then running the full suite.
 
 when:
   - event: pull_request
@@ -24,29 +24,30 @@ cache:
     paths: [".cache/apt"]
 
 steps:
-  "Debian rootless (pubnix simulation)":
+  "Dev bootstrap (Debian rootless / pubnix)":
     image: *debian_image
     environment:
       DEBIAN_FRONTEND: noninteractive
     commands:
       # The pubnix contract, faithfully: the host (here: the container
-      # admin) provides the baseline tools plus the two binaries every
-      # shared host ships for its own use -- sudo and cron -- while the
-      # user has no root, no sudoers seat, and no terminal. MACHINE_TYPE
-      # must keep install-sys-pkg away from that sudo; any regression
-      # fails the job, because sudo without a terminal refuses outright.
+      # admin) provides the baseline tools plus what every shared host
+      # ships for its own use -- sudo and cron -- while the user has no
+      # root, no sudoers seat, and no terminal. GNU parallel is added for
+      # the batch-run half of the suite. MACHINE_TYPE must keep
+      # install-sys-pkg away from that sudo; any regression fails the job,
+      # because sudo without a terminal refuses outright.
       - export APT_CACHE="$CI_WORKSPACE/.cache/apt"
       - mkdir -p "$APT_CACHE/partial"
       - apt-get -o Dir::Cache::archives="$APT_CACHE" update -qq
-      - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron
+      - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron parallel
       - useradd -m tester
       - chown -R tester:tester "$CI_WORKSPACE"
       - |
         printf '%s\n' \
           'set -eu' \
           'cd "$1"' \
-          './bootstrap pubnix' \
-          'make pubnix' \
+          './bootstrap pubnix-dev' \
+          'make pubnix-dev' \
           'export PATH="$HOME/.local/bin:$PATH"' \
           'command -v dot vault jq rclone age 7z stow wireproxy' \
           'dot ls' \
@@ -59,5 +60,6 @@ steps:
           '# fetched tools compare recorded releases (already latest) and' \
           '# nothing re-downloads, exits 0.' \
           'make update' \
+          'make test' \
           > /tmp/verify.sh
       - su tester -c "sh /tmp/verify.sh '$CI_WORKSPACE'"

@@ -1,17 +1,13 @@
 ifndef MOD_PUBNIX
 MOD_PUBNIX := 1
 
-# The goal is the machine. Exporting it here means the very first
-# commissioning run -- before pubnix.env is stowed into ~/.config/env --
-# already behaves rootless, and every recipe below sees the identity.
-export MACHINE_TYPE := pubnix
+# Backwards-compatible alias: the old pubnix profile included the dev
+# toolchain, so it now resolves to pubnix-dev. Use pubnix-base for the
+# rootless essentials alone.
+$(call include-module,pubnix-dev)
 
-PUBNIX_MODULES := base dev crontab wireproxy
-$(foreach d,$(PUBNIX_MODULES),$(call include-module,$d))
+.PHONY: pubnix pubnix-uninstall
+pubnix: pubnix-dev
 
-.PHONY: pubnix
-pubnix: sys-pkgs $(PUBNIX_MODULES)
-	@$(stow-module)
-	echo "✓ Pubnix profile applied successfully."
-	@$(mark-applied)
+pubnix-uninstall: pubnix-dev-uninstall
 endif

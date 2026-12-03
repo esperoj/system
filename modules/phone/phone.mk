@@ -1,19 +1,12 @@
 ifndef MOD_PHONE
 MOD_PHONE := 1
 
-# Machine identity for recipes: the goal is the machine (see pubnix.mk).
-export MACHINE_TYPE := phone
+# Phone is an alias for the canonical Termux profile for now: same
+# modules, same machine identity. `make phone` stays the familiar verb.
+$(call include-module,termux-base)
 
-PHONE_MODULES := base restic
-$(foreach d,$(PHONE_MODULES),$(call include-module,$d))
+.PHONY: phone phone-uninstall
+phone: termux-base
 
-.PHONY: phone
-phone: sys-pkgs $(PHONE_MODULES) .WAIT phone-pre
-	@$(stow-module)
-	echo "✓ Phone profile applied successfully."
-	@$(mark-applied)
-
-.PHONY: phone-pre
-phone-pre:
-	@echo "deb https://packages-cf.termux.dev/apt/termux-main stable main" > "$${PREFIX}/etc/apt/sources.list"
+phone-uninstall: termux-base-uninstall
 endif

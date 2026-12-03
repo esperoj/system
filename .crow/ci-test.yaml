@@ -1,8 +1,10 @@
-# Test (bats-core + Emacs ERT) — ported from .github/workflows/ci.yml (job: test).
+# Dev bootstrap (Debian root) — the Crow twin of the GitHub dev-root job.
 #
-# Speed: apt packages come from the archive cache and the bats installation
-# itself is cached under an immutable version key, so a warm run downloads
-# nothing but the apt index lists.
+# The step container starts as root, so this proves the same thing the
+# published dev image does (bootstrap + full suite) without Docker-in-Docker.
+# The host baseline is installed first; everything else — bats, shellcheck,
+# shfmt, stow fallbacks — comes from ./bootstrap docker-dev. emacs-nox is
+# installed afterwards only for the ERT half of `make test`.
 
 when:
   - event: pull_request
@@ -23,18 +25,9 @@ cache:
   - key: 'apt-{{ arch }}-{{ checksum ".crow/ci-test.yaml" }}'
     restore_keys: ["apt-{{ arch }}-"]
     paths: [".cache/apt"]
-  # bats is installed into the workspace once and restored thereafter.
-  - key: "bats-v1.14.0-{{ arch }}"
-    paths: [".cache/bats"]
-  # Nothing installs pip packages today; when something does, add the
-  # equivalent entry (and PIP_CACHE_DIR: ${CI_WORKSPACE}/.cache/pip in the
-  # step environment, as with GOMODCACHE in the Crow docs):
-  # - key: 'pip-{{ arch }}-{{ checksum "requirements.txt" }}'
-  #   restore_keys: ["pip-{{ arch }}-"]
-  #   paths: [".cache/pip"]
 
 steps:
-  "Test (bats-core + Emacs ERT)":
+  "Dev bootstrap (Debian root)":
     image: *debian_image
     environment:
       DEBIAN_FRONTEND: noninteractive
@@ -42,16 +35,9 @@ steps:
       - export APT_CACHE="$CI_WORKSPACE/.cache/apt"
       - mkdir -p "$APT_CACHE/partial"
       - apt-get -o Dir::Cache::archives="$APT_CACHE" update -qq
-      # git: the vault and sync suites build sandbox git repositories.
-      - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends make stow emacs-nox git curl ca-certificates
-      - |
-        if [ ! -x "$CI_WORKSPACE/.cache/bats/bin/bats" ]; then
-          mkdir -p "$CI_WORKSPACE/.cache/bats"
-          curl -fsSLo /tmp/bats.tgz https://github.com/bats-core/bats-core/archive/refs/tags/v1.14.0.tar.gz
-          tar -xzf /tmp/bats.tgz -C /tmp
-          bash /tmp/bats-core-1.14.0/install.sh "$CI_WORKSPACE/.cache/bats"
-        fi
-      - export PATH="$CI_WORKSPACE/.cache/bats/bin:$PATH"
+      - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends git make curl perl ca-certificates unzip xz-utils bzip2 bsdutils
+      - ./bootstrap docker-dev
+      - apt-get install -y -qq --no-install-recommends emacs-nox
       - make test
       # A terminal is the one environment CI never has: bats passes
       # its own stdin through, so a CLI prompt that reads it would

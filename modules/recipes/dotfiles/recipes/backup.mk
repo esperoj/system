@@ -8,14 +8,14 @@ MAKEFLAGS += -j -Otarget
 # 3. Environment/Path Setup
 VAULT_DIR     := $(HOME)/.vault
 
-ifeq ($(MACHINE_TYPE),desktop)
+ifneq ($(filter desktop,$(MACHINE_TYPE)),)
     BACKUP_DIR    := $(HOME)/backups
     WORKSPACE_DIR := $(HOME)/workspace
-else ifeq ($(MACHINE_TYPE),phone)
+else ifneq ($(filter phone termux,$(MACHINE_TYPE)),)
     BACKUP_DIR    := /sdcard/backups
     WORKSPACE_DIR := /sdcard/workspace
 else
-    $(error CRITICAL: Environment variable MACHINE_TYPE must be 'desktop' or 'phone')
+    $(error CRITICAL: Environment variable MACHINE_TYPE must be 'desktop' or 'termux' (phone is an alias))
 endif
 
 # Restic AWS Credentials
@@ -74,12 +74,12 @@ sync-backups: info
 	$(call do_bisync,$(BACKUP_DIR),$(BACKUPS_RCLONE_REMOTE))
 
 sync-media: info
-ifeq ($(MACHINE_TYPE),desktop)
+ifneq ($(filter desktop,$(MACHINE_TYPE)),)
 	@echo "--> Syncing Azahar config to pcloud..."
 #	rclone sync $(HOME)/.config/ppsspp/ $(PCLOUD_REMOTE)ppsspp -v
 	rclone sync $(HOME)/.local/share/azahar-emu $(PCLOUD_REMOTE)azahar-emu/share/azahar-emu -v
 	rclone sync $(HOME)/.config/azahar-emu $(PCLOUD_REMOTE)azahar-emu/config/azahar-emu -v
-else ifeq ($(MACHINE_TYPE),phone)
+else ifneq ($(filter phone termux,$(MACHINE_TYPE)),)
 	@echo "--> Syncing Android DCIM to pcloud..."
 	rclone sync /sdcard/DCIM $(PCLOUD_REMOTE)DCIM -v
 endif

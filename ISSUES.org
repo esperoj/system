@@ -306,3 +306,41 @@ design to reduce those daily friction of syncing and backup. i currently ran .lo
   job now runs its root phase and the commissioning in the same
   container through an entrypoint override — the exact shape of the
   Crow step, no privileged mode, no Docker-in-Docker, no kaniko.
+* DONE Add docker-dev module
+  Resolved as `docker-base` + `dev`: the new `docker-dev` profile composes
+  the existing disposable base (wireproxy included) with the CLI
+  toolchain, and carries no GUI tools. The Debian Dockerfile takes a
+  `PROFILE` build arg, so one file produces `system:base` and
+  `system:dev`; GitHub CI builds both in an image matrix beside the
+  Termux pair, and Crow's `build-image.yml` dry-runs and publishes both
+  tags on the amd64 runner.
+* DONE Add termux-base and termux-dev too
+  Resolved as `termux-base` (base + restic) and `termux-dev`
+  (`termux-base` + `dev`), with `phone` reduced to an alias for
+  `termux-base` — same modules, same `MACHINE_TYPE=termux` identity. The
+  old `phone.env` moved to `termux.env`; the backup recipe accepts
+  `termux` (and still `phone` for older nodes). `Dockerfile.termux`
+  carries the root-phase `getprop` stub and direct `termux-exec` preload
+  from CI, then bootstraps the selected profile as uid 1000, producing
+  `system:termux` and `system:termux-dev`; Crow publishes them from the
+  arm64 runner in `build-termux-image.yml`.
+* DONE SPLIt pubnix to pubnix-base and pubnix dev
+  Resolved as `pubnix-base` (base + crontab + wireproxy) and
+  `pubnix-dev` (`pubnix-base` + `dev`). The old `pubnix` goal is a
+  backwards-compatible alias for `pubnix-dev`, the profile it used to
+  describe; rootless commissioning and CI now name `pubnix-dev`
+  explicitly. The split is pinned by module tests: base halves stay
+  dev-free, dev halves are exactly their base plus `dev`, and the aliases
+  keep parsing.
+* DONE Make ci and module elegant anf things efficient
+  `dev` stays CLI-only by contract (a test now rejects GUI tools there),
+  and GUI tools remain in `desktop`. The duplicated "build image" +
+  "run tests" jobs became three dev bootstraps — root Debian
+  (`docker-dev`), rootless (`pubnix-dev`) and Termux (`termux-dev`) —
+  each running `make test` after commissioning, plus an image matrix
+  that builds all four published tags and smoke-checks the dev
+  toolchains. Crow mirrors the same shape: `ci-test` bootstraps
+  `docker-dev`, `ci-rootless` bootstraps `pubnix-dev`, and `ci-termux`
+  bootstraps `termux-dev`, all ending in the full suite. README, Makefile
+  help, profile snippets, the layout tree and the CI/publishing docs were
+  updated together.

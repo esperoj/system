@@ -16,6 +16,20 @@ load 'test_helper'
 	esac
 }
 
+@test "help lists every split profile" {
+	run make -C "$REPO_ROOT" help
+	[ "$status" -eq 0 ]
+	for goal in docker-base docker-dev termux-base termux-dev pubnix-base pubnix-dev; do
+		case "$output" in
+		*"$goal"*) ;;
+		*)
+			echo "help is missing $goal"
+			return 1
+			;;
+		esac
+	done
+}
+
 @test "make -n base resolves the whole profile graph" {
 	run make -C "$REPO_ROOT" -n base
 	[ "$status" -eq 0 ]
