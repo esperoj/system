@@ -31,11 +31,20 @@
   the sdist's pre-generated C source, and without a compiler it falls
   back to pure Python -- no Cython, no Rust. The wheel lands in a
   =~/.cache/pkit/wheels= wheelhouse keyed by the lock's pin and the
-  interpreter's platform/version, and
-  =PIP_FIND_LINKS= exposes it to upstream's unchanged inject, whose
-  =--only-binary :all:= still refuses every other sdist (pydantic-core's
-  Rust binary above all). Off Termux nothing changes: PyPI serves
-  PyYAML's platform wheel there.
+  interpreter's platform/version; =PIP_FIND_LINKS= and an explicit
+  =--find-links= in the inject's own =--pip-args= expose it to
+  upstream's otherwise unchanged inject, whose =--only-binary :all:=
+  still refuses every other sdist (pydantic-core's Rust binary above
+  all). Off Termux nothing changes: PyPI serves PyYAML's platform wheel
+  there.
+  One more round caught a wiring bug in that fix: the wheelhouse key was
+  built from =sysconfig='s platform and the python version with a
+  space ("android-24-x86_64 3.14"). =PIP_FIND_LINKS= is
+  whitespace-separated, so pip split it into two missing paths and
+  ignored the wheel -- the log shows the wheel built and the inject
+  still dying. The key is now =platform.system()=,
+  =platform.machine()= and the python version, space-free, and a test
+  pins that shape.
   The eighth job, Image (termux) _ arm64, died earlier in =base=:
   =env= and =age= applied in parallel under =make -j=, and one stow lost
   the race to create =~/.config= ("stow: ERROR: Could not create

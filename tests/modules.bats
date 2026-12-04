@@ -206,12 +206,35 @@ profiles_list() {
         grep -qF 'pipx runpip pkit wheel --no-build-isolation --no-deps' "$REPO_ROOT/modules/pkit/install"
         grep -q -- '--no-binary pyyaml' "$REPO_ROOT/modules/pkit/install"
         grep -q 'PIP_FIND_LINKS' "$REPO_ROOT/modules/pkit/install"
+        # the wheelhouse also rides the inject's own --pip-args, so the
+        # link is recorded in the log and does not depend on make/pipx
+        # forwarding the environment
+        grep -q 'PIPFLAGS=' "$REPO_ROOT/modules/pkit/install"
+        grep -qF -- '--find-links $EXTRA_WHEELHOUSE' "$REPO_ROOT/modules/pkit/install"
         # termux-only: the desktop inject resolves PyPI's platform wheel
         # on its own
         grep -qF '[ "$DISTRO" = "termux" ]' "$REPO_ROOT/modules/pkit/install"
         # no seed path: it ran before `pipx install --force` recreated
         # the venv, so its packages never reached the inject
         ! grep -q 'pipx runpip pkit install -r' "$REPO_ROOT/modules/pkit/install"
+}
+
+@test "the pkit wheelhouse key cannot be split by PIP_FIND_LINKS" {
+        # PIP_FIND_LINKS is whitespace-separated. The first wheelhouse key
+        # was sysconfig's platform plus the python version, i.e.
+        # "android-24-x86_64 3.14"; pip split that into two missing paths,
+        # so the inject failed on PyYAML exactly as before even though the
+        # wheel had just been built. The key must stay space-free.
+        ! grep -q 'key=.*sysconfig.get_platform' "$REPO_ROOT/modules/pkit/install"
+        grep -q 'key=.*platform.machine' "$REPO_ROOT/modules/pkit/install"
+        key=$(python3 -c 'import platform, sys; print("%s-%s-py%d.%d" % (platform.system().lower(), platform.machine(), *sys.version_info[:2]))')
+        case $key in
+        *[[:space:]]*)
+                echo "wheelhouse key contains whitespace: $key"
+                return 1
+                ;;
+        esac
+        [ -n "$key" ]
 }
 
 @test "the termux mirror policy lives in install-sys-pkg, before its first apt" {
