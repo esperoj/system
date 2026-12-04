@@ -35,12 +35,36 @@ die() {
 MODULES_DIR=$(cd "$MODULES_DIR" && pwd -P)
 TARGET=$(cd "$TARGET" && pwd -P)
 
-# Serialise parallel runs (make -j); without flock we just run unlocked.
+# Serialise parallel runs (make -j). An atomic mkdir lock, not flock:
+# Termux does not guarantee a flock binary, and two unlocked stow runs
+# racing on the same directory is exactly how the termux image died --
+# "stow: ERROR: Could not create directory: .config (File exists)".
+# The pid file lets a lock left behind by a killed run be reclaimed.
 mkdir -p "$STATE_DIR"
-exec 9>"$STATE_DIR/dot.lock"
-if command -v flock >/dev/null 2>&1; then
-	flock -w 60 9 || die "could not acquire lock"
-fi
+LOCK_DIR="$STATE_DIR/dot.lock.d"
+acquire_lock() {
+	tries=0
+	while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+		if [ -f "$LOCK_DIR/pid" ]; then
+			pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+			case $pid in
+			'' | *[!0-9]*) ;;
+			*)
+				if ! kill -0 "$pid" 2>/dev/null; then
+					rm -rf "$LOCK_DIR"
+					continue
+				fi
+				;;
+			esac
+		fi
+		tries=$((tries + 1))
+		[ "$tries" -lt 600 ] || die "could not acquire $LOCK_DIR"
+		sleep 0.1 2>/dev/null || sleep 1
+	done
+	printf '%s\n' "$$" >"$LOCK_DIR/pid"
+	trap 'rm -rf "$LOCK_DIR"' EXIT
+}
+acquire_lock
 
 # Where a symlink points, canonically, even if it no longer exists:
 # resolve the deepest existing ancestor, then re-append the missing tail.

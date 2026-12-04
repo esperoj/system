@@ -77,6 +77,29 @@ beta" ]
 	[ ! -e "$TGT/.config/.a.conf.bak" ]
 }
 
+@test "dot serialises concurrent applies on the same target" {
+	# make -j applies modules in parallel; without the lock two stows
+	# race to create .config and one dies with "File exists". Two
+	# modules claiming the same directory must both land.
+	mkmod alpha a.conf
+	mkmod beta b.conf
+	env MODULES_DIR="$MODS/alpha" TARGET="$TGT" dot apply dotfiles &
+	first=$!
+	env MODULES_DIR="$MODS/beta" TARGET="$TGT" dot apply dotfiles &
+	second=$!
+	wait "$first" || {
+		echo "first concurrent apply failed"
+		return 1
+	}
+	wait "$second" || {
+		echo "second concurrent apply failed"
+		return 1
+	}
+	[ -L "$TGT/.config/a.conf" ]
+	[ -L "$TGT/.config/b.conf" ]
+	[ ! -e "$XDG_STATE_HOME/dot.lock.d" ]
+}
+
 @test "dot remove unlinks the module's files" {
 	mkmod alpha a.conf
 	env MODULES_DIR="$MODS/alpha" TARGET="$TGT" dot apply dotfiles

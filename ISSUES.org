@@ -8,6 +8,44 @@
 # CLOSED states: DONE, WONTFIX, DUPLICATE
 #+TYP_TODO: TODO(t) IN_PROGRESS(i) WAITING(w) | DONE(d) WONTFIX(x) DUPLICATE(u)
 
+* DONE Fix the termux CI round: PyYAML's missing wheel, and the stow race
+  Eight jobs failed again, from two unrelated causes. Seven were the
+  gui extra's inject dying on =PyYAML>=5.3= (both Dev bootstrap (Termux)
+  runners, Image (termux-dev), Publish (termux) and Publish (termux-dev)
+  on both architectures): upstream's =pipx inject --force= is pin-by-pin
+  and wheels-only against TUR, and PyYAML has no wheel an android-tagged
+  python may take. The earlier seed could never close that gap -- it ran
+  before =make EXTRA=gui install=, whose first line is =pipx install
+  --force=, which recreates the venv and wipes everything the seed put
+  there; and even without the wipe, =pipx inject --force= forces a
+  reinstall of datasette and its whole resolution, refetching PyYAML
+  from the index the wheels-only flag had just rejected. Simply
+  exempting PyYAML from the wheels-only rule is not enough either: its
+  pyproject asks for Cython on Python >= 3.13, and Cython has no Android
+  wheel while its own sdist needs a compiler -- the dev image could have
+  masked that, but =termux-base= has no C toolchain. The fix drops the
+  seed and gives the inject a wheel to find: on Termux =pkit/install=
+  builds the one PyYAML wheel with =pipx runpip pkit wheel
+  --no-build-isolation --no-deps --no-binary pyyaml= after installing
+  only setuptools into the venv. Without build isolation setup.py takes
+  the sdist's pre-generated C source, and without a compiler it falls
+  back to pure Python -- no Cython, no Rust. The wheel lands in a
+  =~/.cache/pkit/wheels= wheelhouse keyed by the lock's pin and the
+  interpreter's platform/version, and
+  =PIP_FIND_LINKS= exposes it to upstream's unchanged inject, whose
+  =--only-binary :all:= still refuses every other sdist (pydantic-core's
+  Rust binary above all). Off Termux nothing changes: PyPI serves
+  PyYAML's platform wheel there.
+  The eighth job, Image (termux) _ arm64, died earlier in =base=:
+  =env= and =age= applied in parallel under =make -j=, and one stow lost
+  the race to create =~/.config= ("stow: ERROR: Could not create
+  directory: .config (File exists)"). =dot= already serialised applies,
+  but only through =flock=, which Termux need not ship; the lock silently
+  did nothing. =dot= now takes an atomic =mkdir= lock under the state
+  dir (with the pid recorded so a lock left by a killed run is
+  reclaimed), so parallel applies serialise on every host. Tests pin the
+  wheelhouse build and the =PIP_FIND_LINKS= wiring and add a
+  concurrent-applies regression; the README carries the current story.
 * DONE Fix the termux CI round: the gui inject, wheels-only against pins no index serves
   The same eight jobs as the last round -- both Dev bootstrap (Termux)
   runners, Image (termux) and Image (termux-dev), Publish (termux) and
@@ -46,6 +84,12 @@
   the rclone completion writes, the vault jobs pass, pipx seeds its
   shared venv from the declared wheel); the module test pins the seed,
   and the module comments and README carry the story.
+  Superseded by the entry above: the seed ran before =pipx install
+  --force= recreated the venv, and =pipx inject --force= would have
+  refetched PyYAML anyway. (MarkupSafe, unlike PyYAML, does ship an
+  Android wheel on PyPI -- the logs fetch it -- so it was never the
+  blocker this entry assumed.) The current fix builds a PyYAML wheel
+  into a wheelhouse the wheels-only inject finds.
 * DONE Fix the termux CI round: pipx's shared venv, ensurepip without wheels
   Eight jobs died at the same line -- both Dev bootstrap (Termux)
   runners, Image (termux) and Image (termux-dev), Publish (termux) and

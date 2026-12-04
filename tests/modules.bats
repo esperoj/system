@@ -185,28 +185,33 @@ profiles_list() {
         grep -q 'pip install --user pipx' "$REPO_ROOT/modules/pkit/install"
 }
 
-@test "the pkit extra seeds termux's wheels-only gap before upstream's inject" {
+@test "the pkit extra builds PyYAML into a wheelhouse for termux's wheels-only inject" {
         # The third CI round failed one layer deeper still: the gui
         # extra's inject (upstream's Makefile, pin by pin with the TUR
         # index and wheels-only) died resolving datasette, whose own
         # PyYAML>=5.3 dependency has no binary an android-tagged python
-        # may use -- PyPI ships PyYAML (and MarkupSafe, Jinja2's
-        # dependency) only as platform wheels for the glibc world, and
-        # TUR has not built either. The seed closes the gap upstream's
-        # fail-fast cannot: the same lock file through the same extra
-        # index but WITHOUT the wheels-only flag, so the stragglers
-        # build from sdist (compiler-free, their C accelerators
-        # optional) and the inject that follows finds every pin
-        # already satisfied.
-        grep -q 'seed_extra "$dir" "$EXTRA"' "$REPO_ROOT/modules/pkit/install"
-        grep -qF 'pipx runpip pkit install -r "$lock" \' "$REPO_ROOT/modules/pkit/install"
-        grep -q 'termux-user-repository.github.io/pypi/' "$REPO_ROOT/modules/pkit/install"
-        # the seed must not carry the inject's wheels-only flag -- the
-        # sdist fallback for the no-wheel pins is the whole point
-        ! sed -n '/pipx runpip/,+1p' "$REPO_ROOT/modules/pkit/install" | grep -q -- '--only-binary'
-        # and it must stay termux-only: the desktop inject resolves
-        # PyPI's platform wheels fine on its own
-        grep -qF '[ "$DISTRO" = "termux" ] || return 0' "$REPO_ROOT/modules/pkit/install"
+        # may use -- PyPI ships PyYAML only as platform wheels for the
+        # glibc world, and TUR has not built it. The seed that was tried
+        # next could never work: upstream's install target reruns
+        # `pipx install --force` after the seed and recreates the venv.
+        # Allowing the inject to build PyYAML is not enough either: its
+        # pyproject asks for Cython on Python >= 3.13, Cython has no
+        # Android wheel, and Cython's sdist needs a compiler. So the
+        # module builds the one wheel itself with no build isolation
+        # (pre-generated C, falling back to pure Python without a
+        # compiler), puts it in a wheelhouse, and exports PIP_FIND_LINKS
+        # so upstream's wheels-only inject finds it. No Cython, no
+        # compiler, no Rust.
+        grep -q 'build_termux_extra_wheel "$dir" "$EXTRA"' "$REPO_ROOT/modules/pkit/install"
+        grep -qF 'pipx runpip pkit wheel --no-build-isolation --no-deps' "$REPO_ROOT/modules/pkit/install"
+        grep -q -- '--no-binary pyyaml' "$REPO_ROOT/modules/pkit/install"
+        grep -q 'PIP_FIND_LINKS' "$REPO_ROOT/modules/pkit/install"
+        # termux-only: the desktop inject resolves PyPI's platform wheel
+        # on its own
+        grep -qF '[ "$DISTRO" = "termux" ]' "$REPO_ROOT/modules/pkit/install"
+        # no seed path: it ran before `pipx install --force` recreated
+        # the venv, so its packages never reached the inject
+        ! grep -q 'pipx runpip pkit install -r' "$REPO_ROOT/modules/pkit/install"
 }
 
 @test "the termux mirror policy lives in install-sys-pkg, before its first apt" {

@@ -18,48 +18,57 @@
 # python without the wheel package dies at exactly that line -- which
 # is why the wheel subpackage rides TERMUX_PKGS, not a recommends.)
 #
-# The extra's inject (upstream's Makefile, pin by pin with the TUR
-# index and wheels-only, to fail fast rather than build compiled
-# packages on device) runs into a gap neither side of that intent
-# covers: pure-python packages that ship no universal wheel. PyPI
-# serves PyYAML and MarkupSafe only as platform wheels tagged for the
-# glibc world, TUR has not built them for Android, and datasette
-# resolves through both (PyYAML is its own dependency, MarkupSafe
-# Jinja2's) — so the inject dies on exactly the pins the fail-fast was
-# never aimed at. On Termux the extra is seeded before the inject
-# runs: the same lock file through the same extra index but without
-# the wheels-only flag, so every pin an index serves as a wheel still
-# lands as one and only the no-wheel stragglers fall back to their
-# sdist — a build both survive compiler-free (their C accelerators are
-# optional and skipped, the build requirements themselves arrive as
-# wheels). The inject that follows finds every pin already satisfied
-# and its fail-fast flag meets nothing left to fail on.
+# The gui extra's inject is upstream's: `pipx inject pkit --force -r
+# requirements-gui.txt` pin by pin, through the TUR index and with
+# --only-binary :all:, so a compiled package the index has not built
+# fails fast instead of starting a Rust (pydantic-core) or C build on
+# the device. That policy has one real gap on Termux: PyYAML,
+# datasette's own dependency, has no wheel an android-tagged python may
+# take (PyPI ships it only for the glibc world; TUR has not built it).
+# Its sdist is pure Python with an optional C accelerator, but its
+# pyproject asks for Cython on Python >= 3.13 -- and Cython has no
+# Android wheel either, while Cython's own sdist needs a compiler.
+# So on Termux this script builds the one PyYAML wheel into a private
+# wheelhouse before the inject, with --no-build-isolation and only
+# setuptools present: setup.py then takes the sdist's pre-generated C
+# source, and with no C compiler it falls back to pure Python. The
+# inject still runs upstream's wheels-only policy and finds the local
+# wheel through PIP_FIND_LINKS, so no Cython, no compiler and no Rust
+# toolchain are ever involved. No venv seeding is involved either: the
+# earlier seed died because upstream's install target runs `pipx
+# install --force` after the seed and recreates the venv it filled.
+# Off Termux nothing changes: PyPI serves PyYAML's platform wheel there
+# and upstream's default resolves it on its own.
 set -eu
 
-# seed_extra <clone-dir> <extra> — the termux arm of the extra install
-# (see the header for the story). A no-op everywhere else: the desktop
-# inject resolves PyPI's platform wheels fine on its own. Idempotent —
-# a re-run is a wall of "already satisfied", which is also what
-# `make update` rides through pkit-gui's second pass.
-seed_extra() {
+# build_termux_extra_wheel <clone-dir> <extra> -- the Termux arm of the
+# extra install (see the header for the story). A no-op everywhere else.
+# Idempotent: the wheelhouse is keyed by the lock's PyYAML pin and the
+# interpreter's platform/version, so a re-run ("make update") reuses it
+# while a python upgrade misses it and rebuilds instead of handing pip a
+# wheel built for the old interpreter.
+build_termux_extra_wheel() {
 	clone="$1"
 	extra="$2"
-	LIB="${LIB_DIR:-$HOME/.local/lib}/sh/lib.sh"
-	[ -f "$LIB" ] || {
-		echo "pkit install: lib.sh not found at $LIB (run 'make base' first)" >&2
-		exit 1
-	}
-	# shellcheck source=/dev/null
-	. "$LIB"
-	[ "$DISTRO" = "termux" ] || return 0
 	lock="$clone/requirements-$extra.txt"
 	[ -f "$lock" ] || {
 		echo "pkit install: $lock is missing; the extra's lock is upstream's to ship" >&2
 		exit 1
 	}
-	echo ":: seeding the $extra extra ahead of its wheels-only inject..."
-	pipx runpip pkit install -r "$lock" \
-		--extra-index-url https://termux-user-repository.github.io/pypi/
+	pin=$(sed -n 's/^pyyaml==//p' "$lock" | head -n 1)
+	[ -n "$pin" ] || return 0
+	key=$(python3 -c 'import sys, sysconfig; print(sysconfig.get_platform(), "%d.%d" % sys.version_info[:2])')
+	house="${XDG_CACHE_HOME:-$HOME/.cache}/pkit/wheels/$key"
+	mkdir -p "$house"
+	if ! ls "$house"/pyyaml-"$pin"-*.whl >/dev/null 2>&1; then
+		echo ":: building PyYAML $pin (pure Python, no Cython, no compiler)..."
+		pipx runpip pkit install -q setuptools
+		pipx runpip pkit wheel --no-build-isolation --no-deps \
+			--no-binary pyyaml --no-cache-dir \
+			--wheel-dir "$house" "pyyaml==$pin"
+	fi
+	PIP_FIND_LINKS="$house${PIP_FIND_LINKS:+ $PIP_FIND_LINKS}"
+	export PIP_FIND_LINKS
 }
 
 dir="$HOME/projects/pkit"
@@ -78,6 +87,15 @@ else
 fi
 
 if [ -n "${EXTRA:-}" ]; then
-	seed_extra "$dir" "$EXTRA"
+	LIB="${LIB_DIR:-$HOME/.local/lib}/sh/lib.sh"
+	[ -f "$LIB" ] || {
+		echo "pkit install: lib.sh not found at $LIB (run 'make base' first)" >&2
+		exit 1
+	}
+	# shellcheck source=/dev/null
+	. "$LIB"
+	if [ "$DISTRO" = "termux" ]; then
+		build_termux_extra_wheel "$dir" "$EXTRA"
+	fi
 	make -C "$dir" EXTRA="$EXTRA" install
 fi
