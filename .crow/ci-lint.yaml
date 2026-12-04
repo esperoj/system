@@ -7,21 +7,22 @@
 
 when:
   - event: pull_request
+    path:
+      exclude: ["ISSUES.org", "docs/**"]
   - event: push
     branch: ${CI_REPO_DEFAULT_BRANCH}
+    path:
+      exclude: ["ISSUES.org", "docs/**"]
 
 variables:
   debian_image: &debian_image "cr.codefloe.com/docker.io/library/debian:13-slim"
 
-# Run the same lint on both native runner pools: shellcheck and shfmt are
-# fetched for the agent's own architecture below.
-matrix:
-  platform:
-    - linux/amd64
-    - linux/arm64
-
+# shellcheck and shfmt are static text checks whose output is identical
+# on every architecture, so one amd64 leg carries them (the GitHub lint
+# job made the same cut). The issue log and the long-form guides are
+# bookkeeping: they commission nothing, so they trigger nothing here.
 labels:
-  platform: ${platform}
+  platform: linux/amd64
 
 cache:
   # apt archive, redirected into the workspace via the

@@ -93,6 +93,28 @@ else
 fi
 
 if [ -n "${EXTRA:-}" ]; then
+	# The extras are lock-keyed, like every recorded state in the
+	# system: upstream's EXTRA install is a forced `pipx install` +
+	# `pipx inject --force` that recreates the venv pin by pin, so
+	# re-running it on an unchanged lockfile (the commissioning
+	# pass, `make update`, a profile switch) is minutes of phone
+	# and CI time for nothing. The checksum of requirements-$EXTRA
+	# .txt is recorded beside the fetched tools' release records
+	# and the inject skipped until the lock actually changes.
+	# Deleting the record (or make pkit-uninstall, which drops the
+	# clone) forces a re-run -- the same disposable-state rule as
+	# everywhere else.
+	lock="$dir/requirements-$EXTRA.txt"
+	[ -f "$lock" ] || {
+		echo "pkit install: $lock is missing; the extra's lock is upstream's to ship" >&2
+		exit 1
+	}
+	state="${XDG_STATE_HOME:-$HOME/.local/state}/system/tools/pkit-$EXTRA"
+	sum=$(cksum <"$lock")
+	if [ -f "$state/lock" ] && [ "$(cat "$state/lock")" = "$sum" ]; then
+		echo "✓ pkit's $EXTRA extras already injected (requirements-$EXTRA.txt unchanged)"
+		exit 0
+	fi
 	LIB="${LIB_DIR:-$HOME/.local/lib}/sh/lib.sh"
 	[ -f "$LIB" ] || {
 		echo "pkit install: lib.sh not found at $LIB (run 'make base' first)" >&2
@@ -115,4 +137,6 @@ if [ -n "${EXTRA:-}" ]; then
 	else
 		make -C "$dir" EXTRA="$EXTRA" install
 	fi
+	mkdir -p "$state"
+	printf '%s\n' "$sum" >"$state/lock"
 fi

@@ -18,3 +18,8 @@ id_*
 .git
 .crow
 .github
+
+# The issue log and the long-form guides commission nothing and never
+# belong in an image; editing them must not bust the bootstrap layer.
+ISSUES.org
+docs/

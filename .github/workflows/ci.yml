@@ -3,24 +3,24 @@ name: CI
 on:
   push:
     branches: [main]
+    # The issue log and the long-form guides are bookkeeping: they
+    # commission nothing, so they trigger nothing. README.org is NOT
+    # here -- tests/modules.bats pins its DESKTOP_MODULES snippet
+    # against desktop.mk, so a README edit must still run the suite.
+    paths-ignore: ["ISSUES.org", "docs/**"]
   pull_request:
+    paths-ignore: ["ISSUES.org", "docs/**"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  # shellcheck and shfmt are static text checks whose output is
+  # identical on every architecture, so one amd64 leg carries them.
   lint:
-    name: Lint (shellcheck + shfmt) / ${{ matrix.arch }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ${{ vars.default_runner || 'ubuntu-latest' }}
-          - arch: arm64
-            runner: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
-    runs-on: ${{ matrix.runner }}
+    name: Lint (shellcheck + shfmt)
+    runs-on: ${{ vars.default_runner || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@main
       - name: Restore the apt archive cache
@@ -54,17 +54,13 @@ jobs:
           sudo install -m0755 "$PWD/.cache/shfmt/shfmt" /usr/local/bin/shfmt
       - run: make lint
 
+  # amd64 only: the container identity relies on standard Debian apt
+  # packages, Emacs ERT and the pty check -- all architecture-neutral
+  # -- while publish builds system:dev natively on arm64 on every push
+  # to main and smoke-tests it, so the arm64 leg proved nothing twice.
   dev-root:
-    name: Dev bootstrap (Debian root) / ${{ matrix.arch }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ${{ vars.default_runner || 'ubuntu-latest' }}
-          - arch: arm64
-            runner: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
-    runs-on: ${{ matrix.runner }}
+    name: Dev bootstrap (Debian root)
+    runs-on: ${{ vars.default_runner || 'ubuntu-latest' }}
     container: debian:13-slim
     steps:
       # The container has no git until we install it, so actions/checkout
@@ -91,13 +87,48 @@ jobs:
         run: ./bootstrap container-dev
       - name: Install the ERT dependency
         run: apt-get install -y -qq --no-install-recommends emacs-nox
-      - name: Run the suite
-        run: make test
+      # The suite runs once, under a pty: bats through `script` proves
+      # both the tests and that no prompt can hang a human's terminal
+      # (the old shape ran bats a second time for the pty check alone).
+      # The ERT half follows on its own.
       - name: The suite never waits on a terminal
         run: timeout 600 script -qec "bats --formatter tap tests" /dev/null
+      - name: Run the ERT suite
+        run: make test-emacs
+      # The vault half of commissioning, with a fake vault (the termux
+      # precedent): a local git repo standing in for the private
+      # upstream, cloned by vault init, applied by make vault, verified
+      # by the markers its modules stow into HOME. container-dev used to
+      # get this from the vault matrix; its own job carries it now.
+      - name: The vault half of commissioning
+        run: |
+          set -eu
+          export PATH="$HOME/.local/bin:$PATH"
+          git config --global user.email ci@root
+          git config --global user.name "ci root"
+          upstream=/tmp/fake-vault
+          git init -q -b main "$upstream"
+          for m in ssh base git rclone; do
+            mkdir -p "$upstream/$m/.config/vault"
+            printf '%s\n' "$m-marker" >"$upstream/$m/.config/vault/$m"
+          done
+          git -C "$upstream" add -A
+          git -C "$upstream" commit -qm "fake vault"
+          vault init "$upstream"
+          make vault
+          for m in ssh base git rclone; do
+            [ "$(cat "$HOME/.config/vault/$m")" = "$m-marker" ] || {
+              echo "vault module $m did not land" >&2; exit 1; }
+          done
+          [ "$(stat -c %a "$HOME/.vault")" = 700 ] || {
+            echo "vault root is not 0700" >&2; exit 1; }
 
   dev-rootless:
     name: Dev bootstrap (Debian rootless / pubnix) / ${{ matrix.arch }}
+    # Both architectures, deliberately: this is the one job that
+    # exercises every install-tool / fetch-bin URL and the stow + bats
+    # source builds (the Debian jobs get those from apt), so both arches
+    # must keep commissioning here.
     strategy:
       fail-fast: false
       matrix:
@@ -136,8 +167,8 @@ jobs:
           printf '%s\n' \
             'set -eu' \
             'cd "$1"' \
+            '# bootstrap execs make itself, so one line commissions.' \
             './bootstrap pubnix-dev' \
-            'make pubnix-dev' \
             'export PATH="$HOME/.local/bin:$PATH"' \
             'command -v dot vault jq rclone age 7z stow wireproxy' \
             'dot ls' \
@@ -148,20 +179,40 @@ jobs:
             'printf "%s\n" "$out" | grep -q "MACHINE_TYPE=pubnix" || { printf "%s\n" "$out"; exit 1; }' \
             'make update' \
             'make test' \
+            '# The vault half of commissioning, with a fake vault (the' \
+            '# termux precedent): a local git repo standing in for the' \
+            '# private upstream, cloned by vault init, applied by make' \
+            '# vault, verified by the markers its modules stow into HOME.' \
+            '# pubnix-dev used to get this from the vault matrix; its own' \
+            '# job carries it now, as the pubnix identity it is.' \
+            'git config --global user.email ci@rootless' \
+            'git config --global user.name "ci rootless"' \
+            'upstream="$HOME/fake-vault"' \
+            'git init -q -b main "$upstream"' \
+            'for m in ssh base git rclone; do' \
+            '  mkdir -p "$upstream/$m/.config/vault"' \
+            '  printf "%s\n" "$m-marker" >"$upstream/$m/.config/vault/$m"' \
+            'done' \
+            'git -C "$upstream" add -A' \
+            'git -C "$upstream" commit -qm "fake vault"' \
+            'vault init "$upstream"' \
+            'make vault' \
+            'for m in ssh base git rclone; do' \
+            '  [ "$(cat "$HOME/.config/vault/$m")" = "$m-marker" ] || {' \
+            '    echo "vault module $m did not land" >&2; exit 1; }' \
+            'done' \
+            '[ "$(stat -c %a "$HOME/.vault")" = 700 ] || {' \
+            '  echo "vault root is not 0700" >&2; exit 1; }' \
             > /tmp/verify.sh
           su tester -c "sh /tmp/verify.sh '$PWD'"
 
+  # arm64 only -- the phone's architecture. The amd64 Termux path is
+  # commissioned by publish instead, which builds system:termux and
+  # system:termux-dev natively on amd64 (and smoke-tests them) on every
+  # push to main; PRs carry the arm64 leg, the one a device runs.
   dev-termux:
-    name: Dev bootstrap (Termux) / ${{ matrix.arch }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
-          - arch: amd64
-            runner: ${{ vars.default_runner || 'ubuntu-latest' }}
-    runs-on: ${{ matrix.runner }}
+    name: Dev bootstrap (Termux)
+    runs-on: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
     steps:
       - uses: actions/checkout@main
       - name: Restore the Termux apt archive cache
@@ -211,8 +262,10 @@ jobs:
                 # default CDN crawls from the runners, and install-sys-pkg
                 # honours TERMUX_MIRROR before its first apt update.
                 export TERMUX_MIRROR=https://mirror.mwt.me/termux/main
+                # bootstrap execs make itself, so one line commissions;
+                # the gui extras inject is lock-keyed now, so the
+                # update pass below re-runs nothing already injected.
                 ./bootstrap termux-dev
-                make termux-dev
                 export PATH=\"\$HOME/.local/bin:\$PATH\"
                 command -v dot vault jq rclone restic age 7z stow bats
                 dot ls
@@ -244,64 +297,46 @@ jobs:
             '
           sudo chown -R "$(id -u):$(id -g)" "$PWD/.cache/termux-apt"
 
-  # Every profile that CI can commission, taken through the vault half
-  # of commissioning with a fake vault: a local git repo standing in for
-  # the private upstream. Each profile gets a fresh HOME, bootstraps,
-  # clones the fake vault through `vault init` (the cold-seed path a
-  # real node takes once the seed is restored), applies it with
-  # `make vault`, and verifies the module markers landed with the
-  # permissions the vault contract promises. Desktop is the one
-  # omission: its GUI package set is not worth a CI image when its
-  # vault path is the same `make vault` every profile here runs.
+  # The one profile no dev job commissions on its own: container-base,
+  # a -base profile without the dev toolchain -- the class of
+  # commissioning that once caught pkit's missing pipx declaration --
+  # taken through the vault half of commissioning with a fake vault as
+  # an unprivileged user through sudo. That single seat is also the
+  # only CI place install-sys-pkg takes the SUDO="sudo" branch
+  # (dev-root is root, dev-rootless takes the pubnix loud skip, termux
+  # has no sudo). The dev profiles carry their own fake-vault pass
+  # inside their jobs now (the termux precedent); base's module set is
+  # a subset of container-base's and pubnix-base's of pubnix-dev's, so
+  # the old six-container matrix commissioned nothing on its own.
+  # Desktop stays the one omission: its GUI package set is not worth a
+  # CI image when its vault path is the same `make vault` every
+  # profile here runs.
   vault:
-    name: Vault commissioning (${{ matrix.profile }}) / ${{ matrix.arch }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - profile: base
-            arch: amd64
-            runner: ${{ vars.default_runner || 'ubuntu-latest' }}
-          - profile: base
-            arch: arm64
-            runner: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
-          - profile: pubnix-base
-            arch: amd64
-            runner: ${{ vars.default_runner || 'ubuntu-latest' }}
-          - profile: pubnix-dev
-            arch: amd64
-            runner: ${{ vars.default_runner || 'ubuntu-latest' }}
-          - profile: container-base
-            arch: amd64
-            runner: ${{ vars.default_runner || 'ubuntu-latest' }}
-          - profile: container-dev
-            arch: arm64
-            runner: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
-    runs-on: ${{ matrix.runner }}
+    name: Vault commissioning (container-base)
+    runs-on: ${{ vars.default_runner || 'ubuntu-latest' }}
     container: debian:13-slim
     steps:
       - name: Restore the apt archive cache
         uses: actions/cache@main
         with:
           path: .cache/apt
-          key: apt-vault-${{ matrix.arch }}-v1
+          key: apt-vault-v2
           restore-keys: |
-            apt-vault-${{ matrix.arch }}-
+            apt-vault-
       - name: Install host-provided tools
         run: |
           mkdir -p "$PWD/.cache/apt/partial"
           apt-get -o Dir::Cache::archives="$PWD/.cache/apt" update -qq
-          # pipx rides the host list for the pubnix identities in the
-          # matrix: their MACHINE_TYPE skips the sys-pkgs barrier, so
-          # this list is where pkit's pipx declaration lands; the base
-          # and container identities install it through sudo anyway.
+          # The container identity installs through sudo, so pipx rides
+          # pkit's own declaration instead of this list (and cron and
+          # parallel belong to profiles this job no longer commissions).
           apt-get -o Dir::Cache::archives="$PWD/.cache/apt" install -y -qq --no-install-recommends \
-            git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron parallel pipx
+            git make curl perl ca-certificates unzip xz-utils bzip2 sudo
           chmod -R a+rX "$PWD/.cache/apt"
       - uses: actions/checkout@main
         with:
           clean: false
-      - name: Commission the profile with a fake vault
+      - name: Commission container-base with a fake vault
         run: |
           set -eu
           # The fake vault: one marker file per default VAULT_MODULES
@@ -314,10 +349,8 @@ jobs:
           done
           git -C "$upstream" add -A
           git -C "$upstream" -c user.email=ci@vault -c user.name="ci vault" commit -qm "fake vault"
-          # An unprivileged user per profile, so every commissioning runs
-          # rootless or through sudo exactly as a real node would: the
-          # pubnix identities take the loud skip, the container and base
-          # identities install through the sudo the host provides.
+          # An unprivileged user, so the commissioning runs through
+          # sudo exactly as a real container node would.
           useradd -m tester
           # The fake vault belongs to the user who commissions it: git's
           # dubious-ownership guard rejects a repository owned by another
@@ -330,8 +363,8 @@ jobs:
           printf '%s\n' \
             'set -eu' \
             'cd "$1"' \
+            '# bootstrap execs make itself, so one line commissions.' \
             './bootstrap "$2"' \
-            'make "$2"' \
             'export PATH="$HOME/.local/bin:$PATH"' \
             'command -v dot vault' \
             'vault init /tmp/fake-vault' \
@@ -345,10 +378,15 @@ jobs:
             'vault ls' \
             'echo "✓ $2 commissioned with the vault applied"' \
             > /tmp/verify.sh
-          su tester -c "sh /tmp/verify.sh '$PWD' '${{ matrix.profile }}'"
+          su tester -c "sh /tmp/verify.sh '$PWD' 'container-base'"
 
+  # Pull requests only: on a push to main, publish builds these same
+  # four images (plus their sibling architectures) with the same layer
+  # cache and smoke-tests them before pushing, so a second uncached
+  # build of the same Dockerfiles would prove nothing twice.
   images:
     name: Image (${{ matrix.image }}) / ${{ matrix.arch }}
+    if: github.event_name == 'pull_request'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -380,11 +418,27 @@ jobs:
             kind: termux
     steps:
       - uses: actions/checkout@main
+      # docker/* actions live on a `master` default branch -- no `main`
+      # ref exists there -- so tracking the default branch, the same
+      # policy the actions/* steps above follow with @main, means
+      # @master here.
+      - uses: docker/setup-buildx-action@master
       - name: Build image
-        run: |
-          docker build -f "${{ matrix.dockerfile }}" \
-            --build-arg PROFILE="${{ matrix.profile }}" \
-            -t "system:${{ matrix.image }}" .
+        uses: docker/build-push-action@master
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          build-args: PROFILE=${{ matrix.profile }}
+          platforms: linux/${{ matrix.arch }}
+          # load into the daemon for the smoke test below; the same
+          # cache scopes publish writes, so a merged PR finds the layers
+          # its PR run already built.
+          push: false
+          load: true
+          provenance: false
+          tags: system:${{ matrix.image }}
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
       - name: Smoke test
         run: |
           if [ "${{ matrix.kind }}" = termux ]; then
@@ -406,9 +460,12 @@ jobs:
           fi
 
   # Publish both architectures to GHCR under the repository's own name.
-  # Each native runner pushes an arch-suffixed image; the manifest job then
-  # points the plain tag at the pair, so `docker pull ghcr.io/<repo>:dev`
-  # resolves to the host's architecture without emulation at run time.
+  # Each native runner builds its image with the GHCR layer cache,
+  # smoke-checks it exactly as the images job does on PRs -- an image is
+  # never pushed unverified -- then pushes the arch-suffixed tag; the
+  # manifest job points the plain tag at the pair, so `docker pull
+  # ghcr.io/<repo>:dev` resolves to the host's architecture without
+  # emulation at run time.
   publish:
     name: Publish (${{ matrix.image }}) / ${{ matrix.arch }}
     if: github.event_name != 'pull_request'
@@ -425,41 +482,49 @@ jobs:
             dockerfile: Dockerfile
             profile: container-base
             runner: ${{ vars.default_runner || 'ubuntu-latest' }}
+            kind: debian
           - image: base
             arch: arm64
             dockerfile: Dockerfile
             profile: container-base
             runner: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
+            kind: debian
           - image: dev
             arch: amd64
             dockerfile: Dockerfile
             profile: container-dev
             runner: ${{ vars.default_runner || 'ubuntu-latest' }}
+            kind: debian
           - image: dev
             arch: arm64
             dockerfile: Dockerfile
             profile: container-dev
             runner: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
+            kind: debian
           - image: termux
             arch: amd64
             dockerfile: Dockerfile.termux
             profile: termux-base
             runner: ${{ vars.default_runner || 'ubuntu-latest' }}
+            kind: termux
           - image: termux
             arch: arm64
             dockerfile: Dockerfile.termux
             profile: termux-base
             runner: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
+            kind: termux
           - image: termux-dev
             arch: amd64
             dockerfile: Dockerfile.termux
             profile: termux-dev
             runner: ${{ vars.default_runner || 'ubuntu-latest' }}
+            kind: termux
           - image: termux-dev
             arch: arm64
             dockerfile: Dockerfile.termux
             profile: termux-dev
             runner: ${{ vars.default_runner_arm || 'bp-ubuntu-latest-arm64-2x' }}
+            kind: termux
     steps:
       - uses: actions/checkout@main
       # docker/* actions live on a `master` default branch — no `main`
@@ -472,17 +537,46 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@master
+      - name: Build the image
+        uses: docker/build-push-action@master
         with:
           context: .
           file: ${{ matrix.dockerfile }}
           build-args: PROFILE=${{ matrix.profile }}
           platforms: linux/${{ matrix.arch }}
-          push: true
+          # Loaded, not pushed: the smoke test below stands between the
+          # build and the push, the same gate the images job runs on
+          # PRs. The local system:<image> tag is the smoke test's
+          # handle; the ghcr tag is what gets pushed.
+          push: false
+          load: true
           provenance: false
-          tags: ghcr.io/${{ github.repository }}:${{ matrix.image }}-${{ matrix.arch }}
+          tags: |
+            system:${{ matrix.image }}
+            ghcr.io/${{ github.repository }}:${{ matrix.image }}-${{ matrix.arch }}
           cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.arch }}
+      - name: Smoke test
+        run: |
+          if [ "${{ matrix.kind }}" = termux ]; then
+            docker run --rm "system:${{ matrix.image }}" sh -c '
+              command -v dot vault jq rclone restic age 7z stow
+              dot ls
+            '
+            if [ "${{ matrix.image }}" = termux-dev ]; then
+              docker run --rm "system:termux-dev" sh -c 'command -v bats shellcheck shfmt'
+            fi
+          else
+            docker run --rm "system:${{ matrix.image }}" bash -lc '
+              command -v dot vault install-sys-pkg fetch-bin install-tool stow
+              dot ls
+            '
+            if [ "${{ matrix.image }}" = dev ]; then
+              docker run --rm "system:dev" bash -lc 'command -v bats shellcheck shfmt'
+            fi
+          fi
+      - name: Push the arch-suffixed tag
+        run: docker push "ghcr.io/${{ github.repository }}:${{ matrix.image }}-${{ matrix.arch }}"
 
   publish-manifest:
     name: Publish manifests (GHCR)

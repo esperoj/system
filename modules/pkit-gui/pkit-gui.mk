@@ -27,8 +27,11 @@ pkit-gui: sys-pkgs pkit
 	@$(mark-applied)
 
 # The gui extras live inside ~/projects/pkit; pkit-uninstall removes the
-# clone (and them with it). This verb only forgets the stamp.
+# clone (and them with it). This verb forgets the stamp and the
+# lock-keyed inject record, so a later pkit-gui re-injects instead of
+# trusting state whose venv is gone.
 pkit-gui-uninstall:
 	@echo ":: pkit-gui: extras live in ~/projects/pkit; make pkit-uninstall removes the clone"
-	rm -f "$(STATE_DIR)/modules/pkit-gui"
+	rm -f "$(STATE_DIR)/modules/pkit-gui" \
+		"$${XDG_STATE_HOME:-$$HOME/.local/state}/system/tools/pkit-gui/lock"
 endif

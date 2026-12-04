@@ -5,14 +5,20 @@
 
 when:
   - event: pull_request
+    path:
+      exclude: ["ISSUES.org", "docs/**"]
   - event: push
     branch: ${CI_REPO_DEFAULT_BRANCH}
+    path:
+      exclude: ["ISSUES.org", "docs/**"]
 
 variables:
   debian_image: &debian_image "cr.codefloe.com/docker.io/library/debian:13-slim"
 
-# The rootless pubnix rehearsal is architecture-neutral too: both pools
-# run the same commissioning and suite natively.
+# The rootless pubnix rehearsal keeps both native pools, deliberately:
+# this is the one workflow that exercises every install-tool / fetch-bin
+# URL and the stow + bats source builds (the Debian jobs get those from
+# apt), so both arches must keep commissioning here.
 matrix:
   platform:
     - linux/amd64
@@ -52,8 +58,8 @@ steps:
         printf '%s\n' \
           'set -eu' \
           'cd "$1"' \
+          '# bootstrap execs make itself, so one line commissions.' \
           './bootstrap pubnix-dev' \
-          'make pubnix-dev' \
           'export PATH="$HOME/.local/bin:$PATH"' \
           'command -v dot vault jq rclone age 7z stow wireproxy' \
           'dot ls' \
@@ -67,5 +73,29 @@ steps:
           '# nothing re-downloads, exits 0.' \
           'make update' \
           'make test' \
+          '# The vault half of commissioning, with a fake vault (the' \
+          '# termux precedent): a local git repo standing in for the' \
+          '# private upstream, cloned by vault init, applied by make' \
+          '# vault, verified by the markers its modules stow into HOME.' \
+          '# pubnix-dev used to get this from the ci-vault matrix; its' \
+          '# own workflow carries it now, as the pubnix identity it is.' \
+          'git config --global user.email ci@rootless' \
+          'git config --global user.name "ci rootless"' \
+          'upstream="$HOME/fake-vault"' \
+          'git init -q -b main "$upstream"' \
+          'for m in ssh base git rclone; do' \
+          '  mkdir -p "$upstream/$m/.config/vault"' \
+          '  printf "%s\n" "$m-marker" >"$upstream/$m/.config/vault/$m"' \
+          'done' \
+          'git -C "$upstream" add -A' \
+          'git -C "$upstream" commit -qm "fake vault"' \
+          'vault init "$upstream"' \
+          'make vault' \
+          'for m in ssh base git rclone; do' \
+          '  [ "$(cat "$HOME/.config/vault/$m")" = "$m-marker" ] || {' \
+          '    echo "vault module $m did not land" >&2; exit 1; }' \
+          'done' \
+          '[ "$(stat -c %a "$HOME/.vault")" = 700 ] || {' \
+          '  echo "vault root is not 0700" >&2; exit 1; }' \
           > /tmp/verify.sh
       - su tester -c "sh /tmp/verify.sh '$CI_WORKSPACE'"

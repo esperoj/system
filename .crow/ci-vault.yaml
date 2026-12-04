@@ -1,43 +1,32 @@
-# Vault commissioning — the Crow twin of the GitHub vault job.
-#
-# Every profile CI can commission on a Debian host, taken through the
-# vault half of commissioning with a fake vault: a local git repo
-# standing in for the private upstream. Each profile bootstraps, clones
-# the fake vault through `vault init` (the cold-seed path a real node
-# takes once the seed is restored), applies it with `make vault`, and
-# verifies the module markers landed with the permissions the vault
-# contract promises (0700 root). Desktop is the one omission: its GUI
-# package set is not worth a CI image when its vault path is the same
-# `make vault` every profile here runs; termux gets its own vault pass
-# inside ci-termux.yaml.
+# Vault commissioning -- the Crow twin of the GitHub vault job, and
+# like it a single seat now: container-base, the one profile no dev
+# workflow commissions on its own, taken through the vault half of
+# commissioning with a fake vault as an unprivileged user through
+# sudo -- simultaneously the -base-without-dev commissioning that once
+# caught pkit's missing pipx declaration and the only CI place
+# install-sys-pkg takes the SUDO="sudo" branch (ci-test is root,
+# ci-rootless takes the pubnix loud skip, termux has no sudo). The dev
+# workflows carry their own fake-vault pass inside their commissioning
+# scripts now (the termux precedent); base's module set is a subset of
+# container-base's and pubnix-base's of pubnix-dev's, so the old
+# six-leg matrix commissioned nothing on its own. Desktop stays the
+# one omission: its GUI package set is not worth a CI image when its
+# vault path is the same `make vault` every profile here runs.
 
 when:
   - event: pull_request
+    path:
+      exclude: ["ISSUES.org", "docs/**"]
   - event: push
     branch: ${CI_REPO_DEFAULT_BRANCH}
+    path:
+      exclude: ["ISSUES.org", "docs/**"]
 
 variables:
   debian_image: &debian_image "cr.codefloe.com/docker.io/library/debian:13-slim"
 
-# The commissioning itself is architecture-neutral; one native pool per
-# profile keeps the matrix small (base covers both arches).
-matrix:
-  include:
-    - profile: base
-      platform: linux/amd64
-    - profile: base
-      platform: linux/arm64
-    - profile: pubnix-base
-      platform: linux/amd64
-    - profile: pubnix-dev
-      platform: linux/amd64
-    - profile: container-base
-      platform: linux/amd64
-    - profile: container-dev
-      platform: linux/arm64
-
 labels:
-  platform: ${platform}
+  platform: linux/amd64
 
 cache:
   - key: 'apt-vault-{{ arch }}-{{ checksum ".crow/ci-vault.yaml" }}'
@@ -50,19 +39,17 @@ steps:
     environment:
       DEBIAN_FRONTEND: noninteractive
     commands:
-      # The pubnix contract, like ci-rootless.yaml: the host provides the
-      # baseline tools plus sudo and cron; the user has no root. The
-      # tester holds passwordless sudo only where the identity's model
-      # allows using it (base, container); pubnix identities take the
-      # loud skip regardless, exactly as on a shared host.
+      # The container contract: the host provides the baseline tools
+      # plus sudo; the tester holds passwordless sudo and every package
+      # install flows through it, exactly as a real container node's
+      # user does.
       - export APT_CACHE="$CI_WORKSPACE/.cache/apt"
       - mkdir -p "$APT_CACHE/partial"
       - apt-get -o Dir::Cache::archives="$APT_CACHE" update -qq
-      # pipx rides the host list for the pubnix identities in the
-      # matrix: their MACHINE_TYPE skips the sys-pkgs barrier, so this
-      # list is where pkit's pipx declaration lands; the base and
-      # container identities install it through sudo anyway.
-      - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends git make curl perl ca-certificates unzip xz-utils bzip2 sudo cron parallel pipx
+      # The container identity installs through sudo, so pipx rides
+      # pkit's own declaration instead of this list (and cron and
+      # parallel belonged to the profiles the old matrix carried).
+      - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends git make curl perl ca-certificates unzip xz-utils bzip2 sudo
       - |
         # The fake vault: one marker file per default VAULT_MODULES
         # entry, committed so the clone has a HEAD to check out.
@@ -88,8 +75,8 @@ steps:
         printf '%s\n' \
           'set -eu' \
           'cd "$1"' \
+          '# bootstrap execs make itself, so one line commissions.' \
           './bootstrap "$2"' \
-          'make "$2"' \
           'export PATH="$HOME/.local/bin:$PATH"' \
           'command -v dot vault' \
           'vault init /tmp/fake-vault' \
@@ -103,7 +90,7 @@ steps:
           'vault ls' \
           'echo "vault commissioning of $2 verified"' \
           > /tmp/verify.sh
-      # ${profile} is the Crow matrix substitution (braced, so the
-      # preprocessor resolves it); $CI_WORKSPACE stays unbraced and is
-      # the step shell's own environment — the ci-lint.yaml precedent.
-      - su tester -c "sh /tmp/verify.sh '$CI_WORKSPACE' '${profile}'"
+      # $CI_WORKSPACE stays unbraced and is the step shell's own
+      # environment -- the ci-lint.yaml precedent; the profile is the
+      # one this workflow exists for.
+      - su tester -c "sh /tmp/verify.sh '$CI_WORKSPACE' 'container-base'"

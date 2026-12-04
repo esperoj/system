@@ -1,9 +1,14 @@
 name: Build Termux images
 
+# The publishing schedule the README documents: cron and manual only.
+# Pull requests and pushes never run these builds -- GitHub's images job
+# already builds the termux Dockerfile natively on PRs, and every
+# per-push multi-arch dry-run here burned QEMU emulation for a build
+# nobody kept. A manual run without the push flag dry-runs the same
+# multi-arch build; cron (and a manual run with push=true) publishes
+# the manifest.
 when:
-  - event: pull_request
-  - event: [push, cron]
-    branch: ${CI_REPO_DEFAULT_BRANCH}
+  - event: cron
   - event: manual
 
 labels:
@@ -43,13 +48,11 @@ variables:
         from_secret: codefloe_token
 
   dry_run_when: &dry_run_when
-    - event: pull_request
-    - event: [push, cron]
-      branch: ${CI_REPO_DEFAULT_BRANCH}
     - event: manual
       evaluate: 'push != "true"'
 
   publish_when: &publish_when
+    - event: cron
     - event: manual
       evaluate: 'push == "true"'
 

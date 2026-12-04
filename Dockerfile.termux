@@ -49,7 +49,12 @@ RUN if [ ! -e /system/bin/getprop ]; then \
 # phase must run with the image's own state, exactly as the CI script does.
 ENV LD_PRELOAD=/data/data/com.termux/files/usr/lib/libtermux-exec-ld-preload.so
 
-COPY --chown=1000:1000 . /data/data/com.termux/files/home/projects/system
+# Only what commissioning reads precedes the expensive layer --
+# bootstrap, Makefile, modules/ -- so a README, test or docs edit re-runs
+# nothing below (docs/ and ISSUES.org never enter the image at all; see
+# .dockerignore).
+COPY --chown=1000:1000 bootstrap Makefile /data/data/com.termux/files/home/projects/system/
+COPY --chown=1000:1000 modules /data/data/com.termux/files/home/projects/system/modules
 
 USER 1000:1000
 WORKDIR /data/data/com.termux/files/home/projects/system
@@ -57,6 +62,13 @@ WORKDIR /data/data/com.termux/files/home/projects/system
 RUN ./bootstrap ${PROFILE} \
     && apt-get clean \
     && rm -rf "$PREFIX/var/lib/apt/lists"/* "$PREFIX/tmp"/*
+
+# The repository's own documentation and suite ride beside the
+# commissioned tree -- the termux-dev image ships bats, so `make test`
+# works inside it -- but land after commissioning: editing them costs one
+# COPY layer, not a re-run of the bootstrap above.
+COPY --chown=1000:1000 README.org /data/data/com.termux/files/home/projects/system/README.org
+COPY --chown=1000:1000 tests /data/data/com.termux/files/home/projects/system/tests
 
 WORKDIR /data/data/com.termux/files/home
 

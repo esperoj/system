@@ -33,7 +33,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && mkdir -p /home/esperoj/projects/system \
     && chown -R esperoj:esperoj /home/esperoj/projects
 
-COPY --chown=esperoj:esperoj . /home/esperoj/projects/system/
+# Only what commissioning reads precedes the expensive layer --
+# bootstrap, Makefile, modules/ -- so a README, test or docs edit re-runs
+# nothing below (docs/ and ISSUES.org never enter the image at all; see
+# .dockerignore).
+COPY --chown=esperoj:esperoj bootstrap Makefile /home/esperoj/projects/system/
+COPY --chown=esperoj:esperoj modules /home/esperoj/projects/system/modules
 
 WORKDIR /home/esperoj/projects/system
 
@@ -50,6 +55,13 @@ RUN rm -rf /home/esperoj/.bashrc /home/esperoj/.profile \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* \
     && chown -R esperoj:esperoj /home/esperoj
+
+# The repository's own documentation and suite ride beside the
+# commissioned tree -- the dev image ships bats, so `make test` works
+# inside it -- but land after commissioning: editing them costs one COPY
+# layer, not a re-run of the bootstrap above.
+COPY --chown=esperoj:esperoj README.org /home/esperoj/projects/system/README.org
+COPY --chown=esperoj:esperoj tests /home/esperoj/projects/system/tests
 
 USER esperoj
 WORKDIR /home/esperoj

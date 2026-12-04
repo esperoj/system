@@ -610,6 +610,76 @@ design to reduce those daily friction of syncing and backup. i currently ran .lo
   https://mirror.mwt.me/termux/main instead. Tests pin the write (the
   override and the Asia default) and that apt never runs before it;
   the module test pins where the policy lives.
-* TODO Make ci faster
-currently the matrix ci has a lot of duplications being ran.
-how to make sure things passed but reduce duplication
+* DONE Make ci faster
+  Deduplicated, not diminished: the same guarantees on roughly half the
+  jobs, everywhere the old matrix ran the same work twice. Four hidden
+  double-runs inside existing jobs went first. =./bootstrap <profile>=
+  already ends in =exec make <profile>=, so the second =make <profile>=
+  line in =dev-rootless=, =dev-termux= and the =vault= jobs (both CIs)
+  ran a redundant re-pass and is gone. =dev-root= and =ci-test= ran the
+  whole bats suite twice -- =make test=, then the pty re-run -- so the
+  pty run IS the suite run now (bats through =script= proves both the
+  tests and that no prompt can hang a terminal, the guarantee the pty
+  pass exists for) and the ERT half follows it alone through =make
+  test-emacs=. And the termux jobs ran the gui inject three times per
+  run (bootstrap, the duplicate make, =make update=) because upstream's
+  =EXTRA=gui install= is a forced =pipx install= that recreates the
+  venv pin by pin: the extras are lock-keyed now, the =cksum= of
+  =requirements-gui.txt= recorded under
+  =~/.local/state/system/tools/pkit-gui/= beside the fetched tools'
+  release records and the inject skipped until the lock actually
+  changes (=pkit-gui-uninstall= drops the record with the stamp). That
+  is Axiom 4 for =make update= on a real phone, not just CI minutes.
+  The vault matrix stopped being one: six fresh containers bootstrapped
+  profiles their own dev jobs already commission, so the per-profile
+  fake-vault pass moved inside =dev-root= (=container-dev=),
+  =dev-rootless= (=pubnix-dev=) and =dev-termux= (already there) -- the
+  termux precedent -- and one job remains: =container-base= as an
+  unprivileged user through sudo, because that single seat is
+  simultaneously the =-base=-without-=dev= commissioning that once
+  caught pkit's missing pipx declaration and the only CI place
+  =install-sys-pkg= takes the =SUDO="sudo"= branch (=dev-root= is
+  root, the pubnix rehearsal takes the loud skip, termux has no sudo);
+  =base= is a module subset of =container-base= and =pubnix-base= of
+  =pubnix-dev=, and the job's host list stopped carrying pipx, cron and
+  parallel, which the container identity installs through sudo from the
+  module declarations themselves. Right-sized matrices follow what each
+  job actually proves: lint is static text, identical on both pools, so
+  one amd64 leg carries it; =dev-root= amd64 only (=publish= builds
+  =system:dev= natively on arm64 and smoke-tests it); =dev-termux= and
+  =ci-termux= arm64 only -- the phone's architecture, with the amd64
+  Termux path commissioned by =publish='s termux and termux-dev image
+  builds on every push to =main= (a per-matrix-leg =if:= was considered
+  and rejected: GitHub's job-level condition cannot read the matrix
+  context); =dev-rootless= and =ci-rootless= keep both architectures,
+  because that is the one job that fetches every =install-tool= URL and
+  builds stow and bats from source. On =main=, =images= stopped racing
+  =publish= over the same four Dockerfiles: =images= is
+  pull-request-only now, on buildx with the GHCR layer cache under the
+  same scopes =publish= writes, and =publish= gained the smoke test it
+  never had -- each native build loads, is verified exactly as =images=
+  verifies, then pushes. Crow's build pipelines left the per-push
+  schedule entirely: pull requests and pushes never trigger them
+  (GitHub's =images= job already validates the Dockerfiles natively on
+  PRs), a manual run dry-runs unless it carries the push flag, and cron
+  publishes the multi-arch manifest -- which is what the README always
+  claimed. Bookkeeping commits cost nothing anywhere:
+  =paths-ignore= on GitHub and =when: path: exclude= on Crow keep
+  =ISSUES.org= and =docs/= from commissioning anything (=README.org=
+  still triggers, because =tests/modules.bats= pins its
+  =DESKTOP_MODULES= snippet). The images themselves layer honestly:
+  =.dockerignore= keeps =docs/= and =ISSUES.org= out entirely, and the
+  Dockerfiles copy =bootstrap=, =Makefile= and =modules/= before the
+  bootstrap layer -- a README, test or docs edit re-runs no
+  commissioning -- with the repository's own documentation and suite
+  landing after it, one COPY deep (the dev images ship bats, so =make
+  test= still works inside them). Two ideas from the review were left
+  out on purpose: parallel bats (=--jobs= would make the runner
+  environment-dependent for a suite that costs minutes, not the
+  bottleneck the duplication was) and pip caches beside the dev jobs
+  (the lock-keyed inject removed the re-downloads they would have
+  saved). Counting: GitHub ran 18 jobs on a pull request and 27 on
+  =main=; it now runs 10 and 15. Crow ran 14 matrix legs plus four
+  QEMU multi-arch dry-run builds on every push; it now runs six native
+  legs and no QEMU at all, with the build pipelines on cron/manual
+  only.

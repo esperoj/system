@@ -10,22 +10,23 @@
 
 when:
   - event: pull_request
+    path:
+      exclude: ["ISSUES.org", "docs/**"]
   - event: push
     branch: ${CI_REPO_DEFAULT_BRANCH}
+    path:
+      exclude: ["ISSUES.org", "docs/**"]
 
 variables:
   # Omit `pull: true` so Crow uses its default pull behavior (caching the image locally).
   termux_image: &termux_image "cr.codefloe.com/docker.io/termux/termux-docker"
 
-# termux/termux-docker publishes both arm64 and amd64, so the same
-# commissioning runs natively on either pool.
-matrix:
-  platform:
-    - linux/arm64
-    - linux/amd64
-
+# arm64 only -- the phone's architecture, matching the GitHub dev-termux
+# job. The amd64 Termux path is commissioned by the termux publish
+# pipelines instead, which build those images natively on the amd64
+# pool on main; PRs carry the arm64 leg, the one a device runs.
 labels:
-  platform: ${platform}
+  platform: linux/arm64
 
 cache:
   - key: 'termux-apt-{{ arch }}-{{ checksum ".crow/ci-termux.yaml" }}'
@@ -109,8 +110,10 @@ steps:
           'export APT_CONFIG="$WS/.cache/apt/apt.conf"' \
           'cd "$HOME/projects/system"' \
           'export TERMUX_MIRROR=https://mirror.mwt.me/termux/main' \
+          '# bootstrap execs make itself, so one line commissions; the' \
+          '# gui extras inject is lock-keyed now, so the update pass' \
+          '# below re-runs nothing already injected.' \
           './bootstrap termux-dev' \
-          'make termux-dev' \
           'export PATH="$HOME/.local/bin:$PATH"' \
           'command -v dot vault jq rclone restic age 7z stow bats' \
           'dot ls' \

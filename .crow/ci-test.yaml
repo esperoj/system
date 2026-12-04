@@ -8,21 +8,22 @@
 
 when:
   - event: pull_request
+    path:
+      exclude: ["ISSUES.org", "docs/**"]
   - event: push
     branch: ${CI_REPO_DEFAULT_BRANCH}
+    path:
+      exclude: ["ISSUES.org", "docs/**"]
 
 variables:
   debian_image: &debian_image "cr.codefloe.com/docker.io/library/debian:13-slim"
 
-# The Debian root bootstrap is architecture-neutral: run it natively on
-# both pools instead of cross-testing one.
-matrix:
-  platform:
-    - linux/amd64
-    - linux/arm64
-
+# amd64 only, like the GitHub dev-root job: the container identity
+# relies on standard Debian apt packages, Emacs ERT and the pty check --
+# all architecture-neutral -- while the arm64 container image is built
+# and smoke-tested natively by the publish pipelines on main.
 labels:
-  platform: ${platform}
+  platform: linux/amd64
 
 cache:
   - key: 'apt-{{ arch }}-{{ checksum ".crow/ci-test.yaml" }}'
@@ -41,12 +42,36 @@ steps:
       - apt-get -o Dir::Cache::archives="$APT_CACHE" install -y -qq --no-install-recommends git make curl perl ca-certificates unzip xz-utils bzip2 bsdutils
       - ./bootstrap container-dev
       - apt-get install -y -qq --no-install-recommends emacs-nox
-      - make test
-      # A terminal is the one environment CI never has: bats passes
-      # its own stdin through, so a CLI prompt that reads it would
-      # hang a human's `make test` forever while CI stayed green.
-      # Give the suite a pty (script) under a timeout: the sync
-      # suite pins SYNC_INTERACTIVE=0 and must stay immune — a
-      # regression prompts into the pty and the timeout fails the
-      # job instead of a user's terminal.
+      # The suite runs once, under a pty: bats through `script` proves
+      # both the tests and that no prompt can hang a human's terminal
+      # (the old shape ran bats a second time for the pty check alone).
+      # The ERT half follows on its own.
       - timeout 600 script -qec "bats --formatter tap tests" /dev/null
+      - make test-emacs
+      - |
+        # The vault half of commissioning, with a fake vault (the termux
+        # precedent): a local git repo standing in for the private
+        # upstream, cloned by vault init, applied by make vault, verified
+        # by the markers its modules stow into HOME. container-dev used
+        # to get this from ci-vault's matrix; its own workflow carries
+        # it now, exactly as the GitHub dev-root job does.
+        set -eu
+        export PATH="$HOME/.local/bin:$PATH"
+        git config --global user.email ci@test
+        git config --global user.name "ci test"
+        upstream=/tmp/fake-vault
+        git init -q -b main "$upstream"
+        for m in ssh base git rclone; do
+          mkdir -p "$upstream/$m/.config/vault"
+          printf '%s\n' "$m-marker" >"$upstream/$m/.config/vault/$m"
+        done
+        git -C "$upstream" add -A
+        git -C "$upstream" commit -qm "fake vault"
+        vault init "$upstream"
+        make vault
+        for m in ssh base git rclone; do
+          [ "$(cat "$HOME/.config/vault/$m")" = "$m-marker" ] || {
+            echo "vault module $m did not land" >&2; exit 1; }
+        done
+        [ "$(stat -c %a "$HOME/.vault")" = 700 ] || {
+          echo "vault root is not 0700" >&2; exit 1; }
