@@ -610,3 +610,6 @@ design to reduce those daily friction of syncing and backup. i currently ran .lo
   https://mirror.mwt.me/termux/main instead. Tests pin the write (the
   override and the Asia default) and that apt never runs before it;
   the module test pins where the policy lives.
+* TODO Make ci faster
+currently the matrix ci has a lot of duplications being ran.
+how to make sure things passed but reduce duplication
