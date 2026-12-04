@@ -17,7 +17,50 @@
 # bundled wheel is around to install pip straight from, and a Termux
 # python without the wheel package dies at exactly that line -- which
 # is why the wheel subpackage rides TERMUX_PKGS, not a recommends.)
+#
+# The extra's inject (upstream's Makefile, pin by pin with the TUR
+# index and wheels-only, to fail fast rather than build compiled
+# packages on device) runs into a gap neither side of that intent
+# covers: pure-python packages that ship no universal wheel. PyPI
+# serves PyYAML and MarkupSafe only as platform wheels tagged for the
+# glibc world, TUR has not built them for Android, and datasette
+# resolves through both (PyYAML is its own dependency, MarkupSafe
+# Jinja2's) — so the inject dies on exactly the pins the fail-fast was
+# never aimed at. On Termux the extra is seeded before the inject
+# runs: the same lock file through the same extra index but without
+# the wheels-only flag, so every pin an index serves as a wheel still
+# lands as one and only the no-wheel stragglers fall back to their
+# sdist — a build both survive compiler-free (their C accelerators are
+# optional and skipped, the build requirements themselves arrive as
+# wheels). The inject that follows finds every pin already satisfied
+# and its fail-fast flag meets nothing left to fail on.
 set -eu
+
+# seed_extra <clone-dir> <extra> — the termux arm of the extra install
+# (see the header for the story). A no-op everywhere else: the desktop
+# inject resolves PyPI's platform wheels fine on its own. Idempotent —
+# a re-run is a wall of "already satisfied", which is also what
+# `make update` rides through pkit-gui's second pass.
+seed_extra() {
+	clone="$1"
+	extra="$2"
+	LIB="${LIB_DIR:-$HOME/.local/lib}/sh/lib.sh"
+	[ -f "$LIB" ] || {
+		echo "pkit install: lib.sh not found at $LIB (run 'make base' first)" >&2
+		exit 1
+	}
+	# shellcheck source=/dev/null
+	. "$LIB"
+	[ "$DISTRO" = "termux" ] || return 0
+	lock="$clone/requirements-$extra.txt"
+	[ -f "$lock" ] || {
+		echo "pkit install: $lock is missing; the extra's lock is upstream's to ship" >&2
+		exit 1
+	}
+	echo ":: seeding the $extra extra ahead of its wheels-only inject..."
+	pipx runpip pkit install -r "$lock" \
+		--extra-index-url https://termux-user-repository.github.io/pypi/
+}
 
 dir="$HOME/projects/pkit"
 
@@ -35,5 +78,6 @@ else
 fi
 
 if [ -n "${EXTRA:-}" ]; then
+	seed_extra "$dir" "$EXTRA"
 	make -C "$dir" EXTRA="$EXTRA" install
 fi

@@ -8,6 +8,44 @@
 # CLOSED states: DONE, WONTFIX, DUPLICATE
 #+TYP_TODO: TODO(t) IN_PROGRESS(i) WAITING(w) | DONE(d) WONTFIX(x) DUPLICATE(u)
 
+* DONE Fix the termux CI round: the gui inject, wheels-only against pins no index serves
+  The same eight jobs as the last round -- both Dev bootstrap (Termux)
+  runners, Image (termux) and Image (termux-dev), Publish (termux) and
+  Publish (termux-dev) on both architectures -- and one layer deeper:
+  make reached pkit-gui, upstream's Makefile ran =pipx inject pkit=
+  with =--force -r requirements-gui.txt=, the TUR index and wheels-only,
+  and pipx's pin-by-pin loop died installing =datasette==1.0a46= --
+  "Could not find a version that satisfies the requirement PyYAML>=5.3
+  (from datasette) (from versions: none)". The mechanism: the inject
+  installs the lock's pins one at a time, sorted, and datasette (which
+  sorts before pyyaml) resolves its whole dependency tree right then;
+  PyYAML is in that tree, and no binary exists that an android-tagged
+  python may take -- PyPI serves it only as platform wheels for the
+  glibc world (no universal wheel in any version, ever), TUR has not
+  built it, and the wheels-only flag rules the sdist out. MarkupSafe
+  is the same class one pin later (Jinja2's dependency: no universal
+  wheel, not on TUR), so fixing PyYAML alone would only move the death
+  to jinja2 -- the fix addresses the class. =pkit/install= now seeds
+  the extra's whole lock file into pipx's venv before the inject runs,
+  through the same extra index but without the wheels-only flag:
+  every pin an index serves as a wheel still lands as one
+  (pydantic-core's Rust binary rides TUR as a cp314 android wheel on
+  both architectures), and only the no-wheel stragglers fall back to
+  their sdist -- a build exactly the risk the wheels-only flag was
+  refusing, except these two are the ones that do not need it:
+  their C accelerators are optional and skip, and their build
+  requirements themselves arrive as universal wheels, so the build is
+  compiler-free. The inject then walks its pins and finds each one
+  already satisfied (pip short-circuits on installed distributions
+  before any index lookup), and its fail-fast flag -- still guarding
+  the genuinely compiled packages -- meets nothing left to fail on.
+  Off Termux the seed returns before touching anything: the desktop
+  inject resolves PyPI's platform wheels on its own. Idempotent end
+  to end, which is what =make update='s second pass through pkit-gui
+  rides. Everything the earlier rounds fixed held (the mirror rides,
+  the rclone completion writes, the vault jobs pass, pipx seeds its
+  shared venv from the declared wheel); the module test pins the seed,
+  and the module comments and README carry the story.
 * DONE Fix the termux CI round: pipx's shared venv, ensurepip without wheels
   Eight jobs died at the same line -- both Dev bootstrap (Termux)
   runners, Image (termux) and Image (termux-dev), Publish (termux) and
