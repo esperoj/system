@@ -8,6 +8,19 @@
 # CLOSED states: DONE, WONTFIX, DUPLICATE
 #+TYP_TODO: TODO(t) IN_PROGRESS(i) WAITING(w) | DONE(d) WONTFIX(x) DUPLICATE(u)
 
+* DONE Fix the Crow publish: the emulated arm64 build could not sudo
+  Publish base on Crow died on linux/arm64 only. The Dockerfile ran the
+  profile as user =esperoj= and let =install-sys-pkg= prefix apt with
+  =sudo=. Crow builds both platforms from an amd64 host, so the arm64
+  leg runs under QEMU, and binfmt does not carry setuid credentials to
+  an emulated binary -- =/usr/bin/sudo= saw an effective uid other than
+  zero and died before the first package ("make not found"). The profile
+  now runs as root with =HOME=/home/esperoj=: packages install directly,
+  while every user-local artifact (dotfiles, pipx, fetched tools) still
+  lands in esperoj's home; the build then chowns the tree back before
+  switching to =USER esperoj=. The running image is unchanged -- same
+  user, same passwordless sudo -- and native builds take the same path.
+  The README carries the reason.
 * DONE Fix the termux CI round: PyYAML's missing wheel, and the stow race
   Eight jobs failed again, from two unrelated causes. Seven were the
   gui extra's inject dying on =PyYAML>=5.3= (both Dev bootstrap (Termux)

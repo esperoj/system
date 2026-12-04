@@ -35,14 +35,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --chown=esperoj:esperoj . /home/esperoj/projects/system/
 
-USER esperoj
 WORKDIR /home/esperoj/projects/system
 
-RUN rm -rf ~/.bashrc ~/.profile \
-    && ./bootstrap ${PROFILE} \
-    && sudo apt-get clean \
-    && sudo rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+# Run the profile as root, not as esperoj through sudo. Crow publishes
+# both architectures from an amd64 host, so the arm64 leg executes under
+# QEMU; binfmt does not carry setuid credentials to an emulated binary,
+# and the emulated sudo therefore cannot elevate ("effective uid is not
+# 0"). Root installs the same packages directly, while HOME keeps every
+# user-local artifact -- dotfiles, pipx, fetched tools -- in esperoj's
+# home exactly as before. The final chown hands the tree back, so the
+# running image is the same user with the same passwordless sudo.
+RUN rm -rf /home/esperoj/.bashrc /home/esperoj/.profile \
+    && HOME=/home/esperoj ./bootstrap ${PROFILE} \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/* \
+    && chown -R esperoj:esperoj /home/esperoj
 
+USER esperoj
 WORKDIR /home/esperoj
 
 CMD ["/bin/bash"]
