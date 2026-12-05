@@ -16,8 +16,8 @@ MOD_PKIT := 1
 # declared, the same reason python-pip is. With the wheel present
 # pipx installs pip straight from it and never reaches for ensurepip;
 # python3-venv is the same wheel-provider move on the Debian side.
-# Still deliberately dev-free: no toolchain, no compilers. The gui
-# extras are their own module (pkit-gui), keeping the plain install
+# Still deliberately dev-free: no toolchain, no compilers. The record
+# GUI's server (datasette) is its own module, keeping the plain install
 # usable on every machine type.
 PKIT_MODULES := git
 $(foreach d,$(PKIT_MODULES),$(call include-module,$d))

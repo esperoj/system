@@ -10,7 +10,7 @@ export MACHINE_TYPE := termux
 # environment) — one place, written before the first apt update, so the
 # commissioning downloads themselves take it.
 
-TERMUX_BASE_MODULES := base pkit pkit-gui restic
+TERMUX_BASE_MODULES := base pkit datasette restic
 $(foreach d,$(TERMUX_BASE_MODULES),$(call include-module,$d))
 
 .PHONY: termux-base

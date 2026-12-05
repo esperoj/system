@@ -1,0 +1,114 @@
+#!/bin/sh
+# datasette install - put datasette on PATH in its own pipx venv.
+#
+# `pkit meta gui` is a PATH launcher upstream: pkit owns no datasette
+# dependency any more, so the browser half of the record GUI is this
+# module's to install -- a pipx install, one venv beside pkit's, no
+# shared state with it.
+#
+# The pin: datasette 1.0 is an alpha series, pip never picks a
+# pre-release on its own, and the 1.0 line is the one that carries the
+# permission system `pkit meta gui` passes its four row-level grants to
+# (a bare install would resolve 0.x, which has no -s flag at all). So
+# the module pins datasette==1.0a47, and --force because a
+# commissioned node re-running its profile (or `make update`) must
+# converge, not fail on the venv that is already there. When 1.0 final
+# ships, drop the pin (the WAITING entry in ISSUES.org carries it).
+#
+# Termux adds two things a plain install cannot provide:
+#   1. The TUR index (--extra-index-url): pydantic-core, datasette's
+#      compiled dependency, has no wheel an android-tagged python may
+#      take on PyPI; TUR builds it for the android tags.
+#   2. The PyYAML wheelhouse: PyYAML, another dependency, has no
+#      Android wheel either (PyPI ships platform wheels for the glibc
+#      world only, TUR has not built it), and its sdist cannot be built
+#      through build isolation on a stock phone -- its pyproject asks
+#      for Cython on Python >= 3.13, Cython has no Android wheel, and
+#      Cython's own sdist needs the C compiler termux-base deliberately
+#      does not carry. So the same move the old gui inject used, one
+#      dependency over: build the one PyYAML wheel first with
+#      --no-build-isolation and only setuptools present (setup.py then
+#      takes the sdist's pre-generated C source and, without a
+#      compiler, falls back to pure Python -- no Cython, no compiler,
+#      no Rust toolchain), keep it in a wheelhouse keyed for the
+#      interpreter, and expose it to the install both through
+#      PIP_FIND_LINKS and as an explicit --find-links in the install's
+#      own --pip-args, visible in the log and immune to make or pipx
+#      dropping the environment. Off Termux nothing changes: PyPI
+#      serves PyYAML's and pydantic-core's platform wheels there.
+#      The build borrows pkit's venv (the module's prerequisite
+#      guarantees it), and the module owns the pins outright -- there
+#      is no upstream lock to read them from any more, and desktop's
+#      resolution may drift a patch release ahead of the built wheel:
+#      skew that does not matter for a browsing venv, and a pin bump
+#      reinstalls everywhere.
+#
+# Idempotent like every recorded state in the system: the applied pins
+# are recorded under the state tools dir, and an unchanged record plus
+# a datasette on PATH skips the forced reinstall -- `make update` and a
+# profile re-run are no-ops until the module's pins actually move.
+# Delete the record (or make datasette-uninstall, which drops the venv
+# with it) to force a re-run -- the same disposable-state rule as
+# everywhere else.
+set -eu
+
+DATASETTE_PIN="1.0a47"
+PYAML_PIN="6.0.4"
+TUR_INDEX="https://termux-user-repository.github.io/pypi/"
+state="${XDG_STATE_HOME:-$HOME/.local/state}/system/tools/datasette"
+pins="datasette==$DATASETTE_PIN pyyaml==$PYAML_PIN $TUR_INDEX"
+
+# build_termux_pyyaml_wheel -- the one wheel no index serves an
+# android-tagged python (see the header for the story). Idempotent:
+# the wheelhouse is keyed by the interpreter's platform/version and
+# the presence check by the pin, so a re-run reuses the wheel while a
+# python upgrade misses it and rebuilds instead of handing pip a
+# wheel built for the old interpreter.
+build_termux_pyyaml_wheel() {
+	# PIP_FIND_LINKS is whitespace-separated, so the key must never
+	# grow a space: sysconfig's platform can ("android-24-x86_64 3.14"
+	# was the first attempt, and pip split it into two missing paths).
+	# system + machine + python version is space-free and still
+	# separates a python upgrade or an architecture change.
+	key=$(python3 -c 'import platform, sys; print("%s-%s-py%d.%d" % (platform.system().lower(), platform.machine(), *sys.version_info[:2]))')
+	house="${XDG_CACHE_HOME:-$HOME/.cache}/datasette/wheels/$key"
+	mkdir -p "$house"
+	if ! ls "$house"/pyyaml-"$PYAML_PIN"-*.whl >/dev/null 2>&1; then
+		echo ":: building PyYAML $PYAML_PIN (pure Python, no Cython, no compiler)..."
+		pipx runpip pkit install -q setuptools
+		pipx runpip pkit wheel --no-build-isolation --no-deps \
+			--no-binary pyyaml --no-cache-dir \
+			--wheel-dir "$house" "pyyaml==$PYAML_PIN"
+	fi
+	WHEELHOUSE="$house"
+}
+
+if [ -f "$state/pins" ] && [ "$(cat "$state/pins")" = "$pins" ] && command -v datasette >/dev/null 2>&1; then
+	echo "✓ datasette $DATASETTE_PIN already installed (pins unchanged)"
+	exit 0
+fi
+
+LIB="${LIB_DIR:-$HOME/.local/lib}/sh/lib.sh"
+[ -f "$LIB" ] || {
+	echo "datasette install: lib.sh not found at $LIB (run 'make base' first)" >&2
+	exit 1
+}
+# shellcheck source=/dev/null
+. "$LIB"
+
+WHEELHOUSE=
+if [ "$DISTRO" = "termux" ]; then
+	build_termux_pyyaml_wheel
+fi
+if [ -n "$WHEELHOUSE" ]; then
+	PIP_FIND_LINKS="$WHEELHOUSE${PIP_FIND_LINKS:+ $PIP_FIND_LINKS}"
+	export PIP_FIND_LINKS
+	pipx install --force \
+		--pip-args="--extra-index-url $TUR_INDEX --find-links $WHEELHOUSE" \
+		"datasette==$DATASETTE_PIN"
+else
+	pipx install --force "datasette==$DATASETTE_PIN"
+fi
+
+mkdir -p "$state"
+printf '%s\n' "$pins" >"$state/pins"

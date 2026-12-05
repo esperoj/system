@@ -8,6 +8,65 @@
 # CLOSED states: DONE, WONTFIX, DUPLICATE
 #+TYP_TODO: TODO(t) IN_PROGRESS(i) WAITING(w) | DONE(d) WONTFIX(x) DUPLICATE(u)
 
+* DONE Follow pkit's datasette decoupling: datasette its own module, pkit-gui gone
+  Upstream turned =pkit meta gui= into a PATH launcher: pkit owns no
+  datasette dependency any more, the gui extra and requirements-gui.txt
+  are gone, and the launcher runs whichever datasette it finds on PATH.
+  The system follows the boundary: pkit-gui (whose whole job was
+  forwarding =EXTRA=gui= into pkit's venv) is deleted, and datasette is
+  a module of its own -- one pipx venv beside pkit's zero-dep one,
+  carried by =termux-base= and =desktop= exactly where pkit-gui rode,
+  refused on =pubnix= and =container= with the reason (the azahar
+  precedent), and pinned to =datasette==1.0a47= because 1.0 is an alpha
+  series: pip never picks a pre-release on its own, and the 1.0 line
+  is the one carrying the permission system the launcher passes its
+  four row-level grants to (a bare install resolves 0.x, which has no
+  =-s= flag at all). =--force=, so a commissioned node re-running its
+  profile converges instead of failing on the venv that is already
+  there.
+  The PyYAML problem crossed the boundary with the dependency: a plain
+  =pipx install= resolves the whole tree at once, and on Termux PyYAML
+  (datasette's own dependency) has no wheel an android-tagged python may
+  take on PyPI or TUR and cannot be built through build isolation on a
+  stock phone (its pyproject asks for Cython on Python >= 3.13; Cython
+  has no android wheel, and its own sdist needs the C compiler
+  termux-base deliberately does not carry). So the module's termux arm
+  makes the plain install complete instead of dying one pin in: the TUR
+  index rides along (=--extra-index-url= -- pydantic-core, the compiled
+  dependency, has no android wheel on PyPI either), the one PyYAML
+  wheel is built first into a wheelhouse with =--no-build-isolation=
+  and only setuptools present (the same move the old gui inject used,
+  now under =~/.cache/datasette/=), and it is exposed to the install
+  both through =PIP_FIND_LINKS= and an explicit =--find-links= in the
+  install's own =--pip-args= -- no Cython, no compiler, no Rust.
+  Off Termux nothing changes: PyPI serves the platform wheels.
+  The lock-keyed inject record became a pins record
+  (=~/.local/state/system/tools/datasette/pins= -- there is no
+  upstream lock to checksum any more), so =make update= stays a no-op
+  until the module's pins actually move, and =datasette-uninstall=
+  removes a real venv (=pipx uninstall=) instead of only forgetting
+  records. A node commissioned with pkit-gui retires it by hand: =rm
+  .state/modules/pkit-gui= (or =make clean-state=, then re-run the
+  profile) -- =make update= would otherwise die on the stale stamp
+  naming a module that no longer exists -- and the extras inside
+  pkit's venv vanish at the next upstream =pipx install --force=,
+  exactly as upstream designed. Tests pin the shape (datasette on
+  termux and desktop only, the alpha pin, the wheelhouse and its
+  space-free key, the pins record, no extra machinery left in pkit's
+  install), the CI smoke checks carry datasette in the termux
+  commissions, and the README tells the new story.
+* WAITING Drop the datasette alpha pin when datasette v1 ships
+  The datasette module pins =datasette==1.0a47= (with =pyyaml==6.0.4=,
+  the wheel it builds) because 1.0 is still an alpha series and pip
+  never picks a pre-release on its own. When datasette 1.0 final lands
+  on PyPI: drop the version pin and let =pipx install datasette=
+  resolve the stable release; revisit the wheels story by then (if
+  PyPI or TUR serves a PyYAML wheel an android-tagged python may
+  take, the wheelhouse and its pin simplify away; the TUR extra index
+  stays as long as pydantic-core has no android wheel on PyPI); and
+  consider making the update verb a real =pipx upgrade= instead of a
+  pins-keyed forced reinstall. Until then the pins move with the
+  module, not upstream.
 * DONE Fix the Crow publish: the emulated arm64 build could not sudo
   Publish base on Crow died on linux/arm64 only. The Dockerfile ran the
   profile as user =esperoj= and let =install-sys-pkg= prefix apt with

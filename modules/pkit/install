@@ -1,11 +1,11 @@
 #!/bin/sh
 # pkit install - clone (or reuse) the project, then run its Makefile
 # install. The plain path stays what it always was: clone, install,
-# setup-remotes. EXTRA (e.g. gui) forwards to the project's install as
-# `make EXTRA=<value> install` — the pkit module keeps the plain install;
-# the pkit-gui module is the one that sets EXTRA=gui. The extra runs on
-# an existing clone too, so a node commissioned plain can gain the gui
-# later without re-cloning.
+# setup-remotes. Upstream owns no extras any more (the gui extra and
+# its lock are gone; `pkit meta gui` is a PATH launcher that runs
+# whichever datasette is on PATH), so there is nothing to forward: the
+# record GUI's other half is the datasette module's to install, in its
+# own venv, not an inject into pkit's.
 #
 # pkit's Makefile drives its install through pipx (PIPX ?= pipx), so a
 # pipx on PATH is this module's to guarantee before `make install` runs:
@@ -17,65 +17,7 @@
 # bundled wheel is around to install pip straight from, and a Termux
 # python without the wheel package dies at exactly that line -- which
 # is why the wheel subpackage rides TERMUX_PKGS, not a recommends.)
-#
-# The gui extra's inject is upstream's: `pipx inject pkit --force -r
-# requirements-gui.txt` pin by pin, through the TUR index and with
-# --only-binary :all:, so a compiled package the index has not built
-# fails fast instead of starting a Rust (pydantic-core) or C build on
-# the device. That policy has one real gap on Termux: PyYAML,
-# datasette's own dependency, has no wheel an android-tagged python may
-# take (PyPI ships it only for the glibc world; TUR has not built it).
-# Its sdist is pure Python with an optional C accelerator, but its
-# pyproject asks for Cython on Python >= 3.13 -- and Cython has no
-# Android wheel either, while Cython's own sdist needs a compiler.
-# So on Termux this script builds the one PyYAML wheel into a private
-# wheelhouse before the inject, with --no-build-isolation and only
-# setuptools present: setup.py then takes the sdist's pre-generated C
-# source, and with no C compiler it falls back to pure Python. The
-# inject still runs upstream's wheels-only policy and finds the local
-# wheel through PIP_FIND_LINKS, so no Cython, no compiler and no Rust
-# toolchain are ever involved. No venv seeding is involved either: the
-# earlier seed died because upstream's install target runs `pipx
-# install --force` after the seed and recreates the venv it filled.
-# Off Termux nothing changes: PyPI serves PyYAML's platform wheel there
-# and upstream's default resolves it on its own.
 set -eu
-
-# build_termux_extra_wheel <clone-dir> <extra> -- the Termux arm of the
-# extra install (see the header for the story). A no-op everywhere else.
-# Idempotent: the wheelhouse is keyed by the lock's PyYAML pin and the
-# interpreter's platform/version, so a re-run ("make update") reuses it
-# while a python upgrade misses it and rebuilds instead of handing pip a
-# wheel built for the old interpreter.
-build_termux_extra_wheel() {
-	clone="$1"
-	extra="$2"
-	lock="$clone/requirements-$extra.txt"
-	[ -f "$lock" ] || {
-		echo "pkit install: $lock is missing; the extra's lock is upstream's to ship" >&2
-		exit 1
-	}
-	pin=$(sed -n 's/^pyyaml==//p' "$lock" | head -n 1)
-	[ -n "$pin" ] || return 0
-	# PIP_FIND_LINKS is whitespace-separated, so the key must never grow a
-	# space: sysconfig's platform can ("android-24-x86_64 3.14" was the
-	# first attempt, and pip split it into two missing paths). system +
-	# machine + python version is space-free and still separates a python
-	# upgrade or an architecture change.
-	key=$(python3 -c 'import platform, sys; print("%s-%s-py%d.%d" % (platform.system().lower(), platform.machine(), *sys.version_info[:2]))')
-	house="${XDG_CACHE_HOME:-$HOME/.cache}/pkit/wheels/$key"
-	mkdir -p "$house"
-	if ! ls "$house"/pyyaml-"$pin"-*.whl >/dev/null 2>&1; then
-		echo ":: building PyYAML $pin (pure Python, no Cython, no compiler)..."
-		pipx runpip pkit install -q setuptools
-		pipx runpip pkit wheel --no-build-isolation --no-deps \
-			--no-binary pyyaml --no-cache-dir \
-			--wheel-dir "$house" "pyyaml==$pin"
-	fi
-	EXTRA_WHEELHOUSE="$house"
-	PIP_FIND_LINKS="$house${PIP_FIND_LINKS:+ $PIP_FIND_LINKS}"
-	export PIP_FIND_LINKS
-}
 
 dir="$HOME/projects/pkit"
 
@@ -90,53 +32,4 @@ if [ ! -d "$dir" ]; then
 	make -C "$dir" install setup-remotes
 else
 	echo "✓ pkit is already installed."
-fi
-
-if [ -n "${EXTRA:-}" ]; then
-	# The extras are lock-keyed, like every recorded state in the
-	# system: upstream's EXTRA install is a forced `pipx install` +
-	# `pipx inject --force` that recreates the venv pin by pin, so
-	# re-running it on an unchanged lockfile (the commissioning
-	# pass, `make update`, a profile switch) is minutes of phone
-	# and CI time for nothing. The checksum of requirements-$EXTRA
-	# .txt is recorded beside the fetched tools' release records
-	# and the inject skipped until the lock actually changes.
-	# Deleting the record (or make pkit-uninstall, which drops the
-	# clone) forces a re-run -- the same disposable-state rule as
-	# everywhere else.
-	lock="$dir/requirements-$EXTRA.txt"
-	[ -f "$lock" ] || {
-		echo "pkit install: $lock is missing; the extra's lock is upstream's to ship" >&2
-		exit 1
-	}
-	state="${XDG_STATE_HOME:-$HOME/.local/state}/system/tools/pkit-$EXTRA"
-	sum=$(cksum <"$lock")
-	if [ -f "$state/lock" ] && [ "$(cat "$state/lock")" = "$sum" ]; then
-		echo "✓ pkit's $EXTRA extras already injected (requirements-$EXTRA.txt unchanged)"
-		exit 0
-	fi
-	LIB="${LIB_DIR:-$HOME/.local/lib}/sh/lib.sh"
-	[ -f "$LIB" ] || {
-		echo "pkit install: lib.sh not found at $LIB (run 'make base' first)" >&2
-		exit 1
-	}
-	# shellcheck source=/dev/null
-	. "$LIB"
-	EXTRA_WHEELHOUSE=
-	if [ "$DISTRO" = "termux" ]; then
-		build_termux_extra_wheel "$dir" "$EXTRA"
-	fi
-	if [ -n "$EXTRA_WHEELHOUSE" ]; then
-		# Mirror upstream's Termux policy and add the wheelhouse
-		# explicitly as well as through PIP_FIND_LINKS. The env var is
-		# inherited through make and pipx (verified), but recording
-		# --find-links in the inject makes the link visible in CI logs
-		# and immune to either layer dropping the environment.
-		make -C "$dir" EXTRA="$EXTRA" install \
-			PIPFLAGS="--extra-index-url https://termux-user-repository.github.io/pypi/ --only-binary :all: --find-links $EXTRA_WHEELHOUSE"
-	else
-		make -C "$dir" EXTRA="$EXTRA" install
-	fi
-	mkdir -p "$state"
-	printf '%s\n' "$sum" >"$state/lock"
 fi

@@ -263,11 +263,11 @@ jobs:
                 # honours TERMUX_MIRROR before its first apt update.
                 export TERMUX_MIRROR=https://mirror.mwt.me/termux/main
                 # bootstrap execs make itself, so one line commissions;
-                # the gui extras inject is lock-keyed now, so the
-                # update pass below re-runs nothing already injected.
+                # the datasette install is pins-keyed now, so the
+                # update pass below re-runs nothing already installed.
                 ./bootstrap termux-dev
                 export PATH=\"\$HOME/.local/bin:\$PATH\"
-                command -v dot vault jq rclone restic age 7z stow bats
+                command -v dot vault jq rclone restic age 7z stow bats datasette
                 dot ls
                 make update
                 make test
@@ -443,7 +443,7 @@ jobs:
         run: |
           if [ "${{ matrix.kind }}" = termux ]; then
             docker run --rm "system:${{ matrix.image }}" sh -c '
-              command -v dot vault jq rclone restic age 7z stow
+              command -v dot vault jq rclone restic age 7z stow datasette
               dot ls
             '
             if [ "${{ matrix.image }}" = termux-dev ]; then
@@ -560,7 +560,7 @@ jobs:
         run: |
           if [ "${{ matrix.kind }}" = termux ]; then
             docker run --rm "system:${{ matrix.image }}" sh -c '
-              command -v dot vault jq rclone restic age 7z stow
+              command -v dot vault jq rclone restic age 7z stow datasette
               dot ls
             '
             if [ "${{ matrix.image }}" = termux-dev ]; then

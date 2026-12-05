@@ -111,11 +111,11 @@ steps:
           'cd "$HOME/projects/system"' \
           'export TERMUX_MIRROR=https://mirror.mwt.me/termux/main' \
           '# bootstrap execs make itself, so one line commissions; the' \
-          '# gui extras inject is lock-keyed now, so the update pass' \
-          '# below re-runs nothing already injected.' \
+          '# datasette install is pins-keyed now, so the update pass' \
+          '# below re-runs nothing already installed.' \
           './bootstrap termux-dev' \
           'export PATH="$HOME/.local/bin:$PATH"' \
-          'command -v dot vault jq rclone restic age 7z stow bats' \
+          'command -v dot vault jq rclone restic age 7z stow bats datasette' \
           'dot ls' \
           'make update' \
           'make test' \

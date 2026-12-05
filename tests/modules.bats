@@ -141,16 +141,16 @@ profiles_list() {
         }
 }
 
-@test "every profile base carries pkit; gui rides on termux and desktop only" {
+@test "every profile base carries pkit; datasette rides on termux and desktop only" {
         grep -q 'pkit' "$REPO_ROOT/modules/termux-base/termux-base.mk"
         grep -q 'pkit' "$REPO_ROOT/modules/pubnix-base/pubnix-base.mk"
         grep -q 'pkit' "$REPO_ROOT/modules/container-base/container-base.mk"
         grep -q 'pkit' "$REPO_ROOT/modules/desktop/desktop.mk"
-        grep -q 'pkit-gui' "$REPO_ROOT/modules/termux-base/termux-base.mk"
-        grep -q 'pkit-gui' "$REPO_ROOT/modules/desktop/desktop.mk"
+        grep -q 'datasette' "$REPO_ROOT/modules/termux-base/termux-base.mk"
+        grep -q 'datasette' "$REPO_ROOT/modules/desktop/desktop.mk"
         for profile_mk in pubnix-base container-base; do
-                if grep -q 'pkit-gui' "$REPO_ROOT/modules/$profile_mk/$profile_mk.mk"; then
-                        echo "pkit-gui leaked into $profile_mk"
+                if grep -q 'datasette' "$REPO_ROOT/modules/$profile_mk/$profile_mk.mk"; then
+                        echo "datasette leaked into $profile_mk"
                         return 1
                 fi
         done
@@ -185,48 +185,75 @@ profiles_list() {
         grep -q 'pip install --user pipx' "$REPO_ROOT/modules/pkit/install"
 }
 
-@test "the pkit extra builds PyYAML into a wheelhouse for termux's wheels-only inject" {
-        # The third CI round failed one layer deeper still: the gui
-        # extra's inject (upstream's Makefile, pin by pin with the TUR
-        # index and wheels-only) died resolving datasette, whose own
-        # PyYAML>=5.3 dependency has no binary an android-tagged python
-        # may use -- PyPI ships PyYAML only as platform wheels for the
-        # glibc world, and TUR has not built it. The seed that was tried
-        # next could never work: upstream's install target reruns
-        # `pipx install --force` after the seed and recreates the venv.
-        # Allowing the inject to build PyYAML is not enough either: its
-        # pyproject asks for Cython on Python >= 3.13, Cython has no
-        # Android wheel, and Cython's sdist needs a compiler. So the
-        # module builds the one wheel itself with no build isolation
-        # (pre-generated C, falling back to pure Python without a
-        # compiler), puts it in a wheelhouse, and exports PIP_FIND_LINKS
-        # so upstream's wheels-only inject finds it. No Cython, no
+@test "datasette installs as its own alpha-pinned pipx venv, wheels carried on termux" {
+        # Upstream pkit owns no datasette any more: `pkit meta gui` is
+        # a PATH launcher, the gui extra and its lock are gone. The
+        # record GUI's server is therefore a module of its own -- one
+        # pipx venv beside pkit's zero-dep one, pinned to the 1.0 alpha
+        # (pip never picks a pre-release alone, and a bare install
+        # would resolve 0.x, which has no -s flag for the write
+        # permissions the launcher passes), forced so a re-run on a
+        # commissioned node converges instead of failing. On Termux
+        # the install adds the TUR index (pydantic-core, the compiled
+        # dependency, has no wheel an android-tagged python may take on
+        # PyPI) and the PyYAML wheelhouse: PyYAML has no Android wheel
+        # either, and its sdist cannot be built through build isolation
+        # on a stock phone (its pyproject asks for Cython on
+        # Python >= 3.13; Cython has no Android wheel, and Cython's own
+        # sdist needs the C compiler termux-base does not carry) -- so
+        # the module builds the one wheel itself with no build isolation
+        # and only setuptools present, and exposes it both through
+        # PIP_FIND_LINKS and an explicit --find-links. No Cython, no
         # compiler, no Rust.
-        grep -q 'build_termux_extra_wheel "$dir" "$EXTRA"' "$REPO_ROOT/modules/pkit/install"
-        grep -qF 'pipx runpip pkit wheel --no-build-isolation --no-deps' "$REPO_ROOT/modules/pkit/install"
-        grep -q -- '--no-binary pyyaml' "$REPO_ROOT/modules/pkit/install"
-        grep -q 'PIP_FIND_LINKS' "$REPO_ROOT/modules/pkit/install"
-        # the wheelhouse also rides the inject's own --pip-args, so the
+        grep -qF 'pipx install --force' "$REPO_ROOT/modules/datasette/install"
+        grep -q 'DATASETTE_PIN="1.0a47"' "$REPO_ROOT/modules/datasette/install"
+        grep -qF '"datasette==$DATASETTE_PIN"' "$REPO_ROOT/modules/datasette/install"
+        grep -qF 'TUR_INDEX="https://termux-user-repository.github.io/pypi/"' "$REPO_ROOT/modules/datasette/install"
+        grep -qF 'pipx runpip pkit wheel --no-build-isolation --no-deps' "$REPO_ROOT/modules/datasette/install"
+        grep -q -- '--no-binary pyyaml' "$REPO_ROOT/modules/datasette/install"
+        grep -q 'PIP_FIND_LINKS' "$REPO_ROOT/modules/datasette/install"
+        # the wheelhouse also rides the install's own --pip-args, so the
         # link is recorded in the log and does not depend on make/pipx
         # forwarding the environment
-        grep -q 'PIPFLAGS=' "$REPO_ROOT/modules/pkit/install"
-        grep -qF -- '--find-links $EXTRA_WHEELHOUSE' "$REPO_ROOT/modules/pkit/install"
-        # termux-only: the desktop inject resolves PyPI's platform wheel
-        # on its own
-        grep -qF '[ "$DISTRO" = "termux" ]' "$REPO_ROOT/modules/pkit/install"
-        # no seed path: it ran before `pipx install --force` recreated
-        # the venv, so its packages never reached the inject
-        ! grep -q 'pipx runpip pkit install -r' "$REPO_ROOT/modules/pkit/install"
+        grep -q -- '--pip-args="--extra-index-url $TUR_INDEX --find-links $WHEELHOUSE"' "$REPO_ROOT/modules/datasette/install"
+        # termux-only: the desktop install resolves PyPI's platform
+        # wheels on its own
+        grep -qF '[ "$DISTRO" = "termux" ]' "$REPO_ROOT/modules/datasette/install"
+        # the wheel build borrows pkit's venv, which the module's
+        # prerequisite guarantees
+        grep -q 'runpip pkit' "$REPO_ROOT/modules/datasette/install"
+        # pins-keyed, not lock-keyed: there is no upstream lock any
+        # more, and an unchanged record plus a datasette on PATH skips
+        # the forced reinstall (make update is a no-op until the
+        # module's pins move; datasette-uninstall drops both)
+        grep -q 'system/tools/datasette' "$REPO_ROOT/modules/datasette/install"
+        grep -q 'pins unchanged' "$REPO_ROOT/modules/datasette/install"
+        grep -q 'pins' "$REPO_ROOT/modules/datasette/datasette.mk"
+        # the module refuses the display-less machine types directly
+        grep -q 'pubnix | container' "$REPO_ROOT/modules/datasette/datasette.mk"
 }
 
-@test "the pkit wheelhouse key cannot be split by PIP_FIND_LINKS" {
+@test "the pkit module carries no extra machinery any more" {
+        # Upstream's gui extra is gone (`pkit meta gui` is a PATH
+        # launcher now), so the module's install is the plain
+        # clone-install-setup-remotes shape again and every wheelhouse
+        # concern lives in the datasette module, where the dependency
+        # actually lives.
+        ! grep -q 'build_termux_extra_wheel' "$REPO_ROOT/modules/pkit/install"
+        ! grep -q 'PIPFLAGS' "$REPO_ROOT/modules/pkit/install"
+        ! grep -q 'EXTRA' "$REPO_ROOT/modules/pkit/install"
+        ! grep -q 'requirements-' "$REPO_ROOT/modules/pkit/install"
+        ! [ -e "$REPO_ROOT/modules/pkit-gui" ]
+}
+
+@test "the datasette wheelhouse key cannot be split by PIP_FIND_LINKS" {
         # PIP_FIND_LINKS is whitespace-separated. The first wheelhouse key
         # was sysconfig's platform plus the python version, i.e.
         # "android-24-x86_64 3.14"; pip split that into two missing paths,
-        # so the inject failed on PyYAML exactly as before even though the
+        # so the install failed on PyYAML exactly as before even though the
         # wheel had just been built. The key must stay space-free.
-        ! grep -q 'key=.*sysconfig.get_platform' "$REPO_ROOT/modules/pkit/install"
-        grep -q 'key=.*platform.machine' "$REPO_ROOT/modules/pkit/install"
+        ! grep -q 'key=.*sysconfig.get_platform' "$REPO_ROOT/modules/datasette/install"
+        grep -q 'key=.*platform.machine' "$REPO_ROOT/modules/datasette/install"
         key=$(python3 -c 'import platform, sys; print("%s-%s-py%d.%d" % (platform.system().lower(), platform.machine(), *sys.version_info[:2]))')
         case $key in
         *[[:space:]]*)
