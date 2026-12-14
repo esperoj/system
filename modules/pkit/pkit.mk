@@ -4,25 +4,28 @@ MOD_PKIT := 1
 # The pkit project: clone, config, plain install. Upstream's Makefile
 # drives its install through pipx (PIPX ?= pipx), so the module owes the
 # recipe a Python runtime on top of git and make: pipx as a system
-# package where the distro ships one (Debian); python, pip and
-# ensurepip's wheels on Termux (no pipx package there -- the install
-# script drops pipx into ~/.local with python + pip, the same
-# user-local fallback shape stow and bats use). The wheels are not
-# decoration: Termux builds python --without-ensurepip and splits them
-# into their own recommends-only subpackage, pipx seeds its shared
-# venv's pip through `python -m ensurepip` when its wheel glob comes
-# back empty (CI died exactly there), and this module's explicit-only
-# package policy strips recommends by design -- so the wheels are
-# declared, the same reason python-pip is. With the wheel present
-# pipx installs pip straight from it and never reaches for ensurepip;
-# python3-venv is the same wheel-provider move on the Debian side.
-# Still deliberately dev-free: no toolchain, no compilers, and no
-# extras: upstream is stdlib-only and stateless.
+# package where the distro ships one (Debian) or a pubnix host
+# provisions it, python + pip on Termux -- where pipx cannot run at
+# all. Its shared-pip era (the 1.19 line) walks every ancestor of the
+# venv it is about to write and refuses when any is changeable by
+# another account, and Android's /data/data is group-writable below
+# every location HOME or PREFIX could offer, so the error's advice
+# (set PIPX_HOME) has no answer there (CI round three died exactly
+# there, one step past the round-two fix that let pipx reach the
+# gate). The install script carries the Termux arm itself: a
+# user-local pip install, the same fallback shape stow and bats use.
+# python-ensurepip-wheels left with pipx -- it rode TERMUX_PKGS solely
+# to feed pipx's shared-venv bootstrap (`python -m ensurepip`) on a
+# python built --without-ensurepip, and the pip arm never asks for
+# ensurepip; a phone that wants `python -m venv` installs the
+# recommends-only subpackage itself. Still deliberately dev-free: no
+# toolchain, no compilers, and no extras: upstream is stdlib-only and
+# stateless.
 PKIT_MODULES := git
 $(foreach d,$(PKIT_MODULES),$(call include-module,$d))
 
 DEBIAN_PKGS += pipx
-TERMUX_PKGS += python python-pip python-ensurepip-wheels
+TERMUX_PKGS += python python-pip
 
 .PHONY: pkit pkit-uninstall
 pkit: sys-pkgs $(PKIT_MODULES)

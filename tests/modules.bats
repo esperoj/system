@@ -159,9 +159,9 @@ profiles_list() {
         # pkit's upstream Makefile drives its install with pipx (PIPX ?=
         # pipx); CI failed at `make install` (pipx: No such file or
         # directory) everywhere the old "git and make only" claim met a host
-        # without it. The contract: a package where the distro ships one,
-        # python + pip on Termux (no pipx package there), and the install
-        # script's user-local pipx fallback carrying the rest.
+        # without it. The contract: a package where the distro ships one
+        # (Debian), python + pip on Termux, and the install script's
+        # user-local pipx fallback carrying the rest.
         #
         # The second CI round failed one layer deeper, and the declaration
         # grew with it: pipx reached its shared-venv bootstrap and died at
@@ -169,12 +169,27 @@ profiles_list() {
         # because Termux builds python --without-ensurepip and ships the
         # wheels as a recommends-only subpackage -- one the explicit-only
         # package policy strips, exactly as it would strip python-pip were
-        # it not declared. The wheels are therefore part of the contract:
-        # with them pipx installs pip straight from the wheel and never
-        # calls ensurepip.
+        # it not declared.
+        #
+        # The third round went one step past that fix: the unpinned pipx
+        # had moved on to its shared-pip era (the 1.19 line), which walks
+        # every ancestor of the venv it writes -- up to / -- and refuses
+        # when any is changeable by another account. On Termux /data/data
+        # always is (group-writable by Android's own design, below every
+        # path HOME can offer), so pipx cannot run there at all: "Another
+        # account can change /data/data. Set PIPX_HOME to a directory only
+        # you can change." The install script therefore branches on the
+        # machine identity and installs user-locally through pip on that
+        # arm (the module's own fallback shape), upstream's `make install`
+        # keeps running only where pipx can, and the wheels -- which
+        # existed to feed pipx's shared-venv bootstrap -- left the
+        # declaration with pipx.
         grep -q 'DEBIAN_PKGS += pipx' "$REPO_ROOT/modules/pkit/pkit.mk"
-        grep -q 'TERMUX_PKGS += python python-pip python-ensurepip-wheels' "$REPO_ROOT/modules/pkit/pkit.mk"
+        grep -q 'TERMUX_PKGS += python python-pip' "$REPO_ROOT/modules/pkit/pkit.mk"
+        ! grep -q 'python-ensurepip-wheels' "$REPO_ROOT/modules/pkit/pkit.mk"
         grep -q 'pip install --user pipx' "$REPO_ROOT/modules/pkit/install"
+        grep -q 'pip install --user --force-reinstall' "$REPO_ROOT/modules/pkit/install"
+        grep -q '"$DISTRO" = termux' "$REPO_ROOT/modules/pkit/install"
 }
 
 @test "the pkit module stays the plain clone-install shape" {

@@ -6,28 +6,53 @@
 # there is nothing to forward.
 #
 # pkit's Makefile drives its install through pipx (PIPX ?= pipx), so a
-# pipx on PATH is this module's to guarantee before `make install` runs:
-# the sys-pkgs lists carry it where a package exists (Debian) and carry
-# python, pip and ensurepip's wheels on Termux, where no pipx package
-# exists -- pipx then lands here, user-locally, the same fallback shape
-# stow and bats use. (The wheels matter after pipx lands: its
-# shared-venv bootstrap seeds pip through `python -m ensurepip` when no
-# bundled wheel is around to install pip straight from, and a Termux
-# python without the wheel package dies at exactly that line -- which
-# is why the wheel subpackage rides TERMUX_PKGS, not a recommends.)
+# pipx that can actually run is this module's to guarantee before
+# `make install` runs: the sys-pkgs lists carry it where a package
+# exists (Debian) or a host provisions it (pubnix), and this script
+# drops pipx into ~/.local through pip on a rootless host that ships
+# only the runtime -- the same user-local fallback shape stow and bats
+# use.
+#
+# Termux is the exception, and it is not a missing package: pipx's
+# shared-pip era (the 1.19 line, which the unpinned pip above happily
+# installs) walks every ancestor of the venv it is about to write --
+# up to / -- and refuses when any is changeable by another account,
+# because a shared pip another account can reach is code execution
+# inside every venv trusting it. On Termux /data/data is
+# group-writable by Android's own design and sits below every
+# location HOME or PREFIX could offer, so the error's advice (set
+# PIPX_HOME) has no answer: pipx cannot run there at all (CI round
+# three died exactly there, one step past the round-two fix). That arm
+# therefore installs user-locally through pip -- the same fallback
+# shape -- and leaves upstream's `make install` to the distros where
+# pipx can run; `setup-remotes` still runs everywhere, because it is
+# plain git.
 set -eu
 
-dir="$HOME/projects/pkit"
+LIB="${LIB_DIR:-$HOME/.local/lib}/sh/lib.sh"
+[ -f "$LIB" ] || {
+	echo "pkit/install: lib.sh not found at $LIB (run 'make base' first)" >&2
+	exit 1
+}
+# shellcheck source=/dev/null
+. "$LIB"
 
-if ! command -v pipx >/dev/null 2>&1; then
-	echo ":: pipx not on PATH; installing it user-locally through pip..."
-	python3 -m pip install --user pipx
-fi
+dir="$HOME/projects/pkit"
 
 if [ ! -d "$dir" ]; then
 	echo "Installing pkit..."
 	git clone https://github.com/esperoj/pkit.git "$dir"
-	make -C "$dir" install setup-remotes
+	if [ "$DISTRO" = termux ]; then
+		echo ":: pipx cannot run on Termux (its trust walk rejects /data/data); installing user-locally through pip..."
+		python3 -m pip install --user --force-reinstall "$dir"
+		make -C "$dir" setup-remotes
+	else
+		if ! command -v pipx >/dev/null 2>&1; then
+			echo ":: pipx not on PATH; installing it user-locally through pip..."
+			python3 -m pip install --user pipx
+		fi
+		make -C "$dir" install setup-remotes
+	fi
 else
 	echo "✓ pkit is already installed."
 fi

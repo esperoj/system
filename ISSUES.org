@@ -8,6 +8,44 @@
 # CLOSED states: DONE, WONTFIX, DUPLICATE
 #+TYP_TODO: TODO(t) IN_PROGRESS(i) WAITING(w) | DONE(d) WONTFIX(x) DUPLICATE(u)
 
+* DONE Fix the termux CI round three: pipx's shared-pip trust walk vs /data/data
+  Five jobs died at the same line -- Dev bootstrap (Termux), Publish
+  (termux) and Publish (termux-dev) on both architectures: make reached
+  pkit, upstream's Makefile ran its =pipx install --force .=, and pipx
+  died one step further than last round -- past the venv, past the
+  shared libraries the round-two wheels now seed cleanly, at the write
+  that shares its one pip into the new venv: =Cannot write the shared
+  pip path in .../pipx/venvs/pkit/lib/python3.14/site-packages.
+  Another account can change /data/data. Set PIPX_HOME to a directory
+  only you can change.= The unpinned user-local pipx had moved on to
+  its shared-pip era (the 1.19 line), which walks every component of
+  the venv's path, up to =/=, and refuses when any is writable by
+  another account -- a shared pip another account can reach is code
+  execution inside every venv trusting it, so the check is right.
+  Termux just cannot pass it: =/data/data= is group-writable by
+  Android's own design and an ancestor of everything HOME or PREFIX
+  could ever offer, so the advice the error gives -- set PIPX_HOME --
+  has no answer there; the venv-interpreter trust checks would say
+  the same thing one step later. pipx cannot run on Termux at all,
+  so the module stops pretending it can: =pkit/install= now sources
+  lib.sh and branches on the machine identity (=DISTRO=, the same
+  source install-sys-pkg keys on) -- the Termux arm installs pkit
+  user-locally through pip (=python3 -m pip install --user
+  --force-reinstall=, the module's own fallback shape, the same move
+  that provisions pipx elsewhere) plus =make setup-remotes= (plain
+  git), while upstream's =make install= keeps driving every distro
+  where pipx can run (Debian, and pubnix hosts that provision it).
+  =python-ensurepip-wheels= left =TERMUX_PKGS= with pipx: it rode the
+  declaration solely to feed pipx's shared-venv bootstrap
+  (=python -m ensurepip=) on a python built =--without-ensurepip=,
+  and the pip arm never asks for ensurepip; a phone that wants
+  =python -m venv= installs the recommends-only subpackage itself.
+  Everything the earlier rounds fixed held: the mirror rides, the
+  rclone completion writes, the vault jobs pass, the pubnix and
+  container arms are untouched (their homes have no group-writable
+  ancestors); the module test pins the new declaration and the
+  branch, and the module comments and README carry the story.
+  - Tags: :pkit: :termux: :pipx: :ci:
 * DONE Follow pkit's stateless meta: drop datasette and pkit-meta
   Upstream removed SQLite from =pkit.meta= ("refactor remove sqlite
   from pkit.meta"): =pkit meta= is now one stateless =fetch= that prints
