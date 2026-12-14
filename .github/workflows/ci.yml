@@ -262,12 +262,10 @@ jobs:
                 # default CDN crawls from the runners, and install-sys-pkg
                 # honours TERMUX_MIRROR before its first apt update.
                 export TERMUX_MIRROR=https://mirror.mwt.me/termux/main
-                # bootstrap execs make itself, so one line commissions;
-                # the datasette install is pins-keyed now, so the
-                # update pass below re-runs nothing already installed.
+                # bootstrap execs make itself, so one line commissions.
                 ./bootstrap termux-dev
                 export PATH=\"\$HOME/.local/bin:\$PATH\"
-                command -v dot vault jq rclone restic age 7z stow bats datasette
+                command -v dot vault jq rclone restic age 7z stow bats
                 dot ls
                 make update
                 make test
@@ -443,7 +441,7 @@ jobs:
         run: |
           if [ "${{ matrix.kind }}" = termux ]; then
             docker run --rm "system:${{ matrix.image }}" sh -c '
-              command -v dot vault jq rclone restic age 7z stow datasette
+              command -v dot vault jq rclone restic age 7z stow
               dot ls
             '
             if [ "${{ matrix.image }}" = termux-dev ]; then
@@ -560,7 +558,7 @@ jobs:
         run: |
           if [ "${{ matrix.kind }}" = termux ]; then
             docker run --rm "system:${{ matrix.image }}" sh -c '
-              command -v dot vault jq rclone restic age 7z stow datasette
+              command -v dot vault jq rclone restic age 7z stow
               dot ls
             '
             if [ "${{ matrix.image }}" = termux-dev ]; then

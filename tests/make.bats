@@ -38,3 +38,15 @@ load 'test_helper'
 	*) return 1 ;;
 	esac
 }
+
+@test "make update skips stamps whose module was removed" {
+	state="$BATS_TEST_TMPDIR/state"
+	mkdir -p "$state/modules"
+	touch "$state/modules/pkit-meta"
+	run make -C "$REPO_ROOT" STATE_DIR="$state" update
+	[ "$status" -eq 0 ]
+	case "$output" in
+	*"skipping removed modules still stamped: pkit-meta"*) ;;
+	*) return 1 ;;
+	esac
+}

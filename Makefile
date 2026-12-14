@@ -43,7 +43,12 @@ include-module = $(if $(filter $1,$(MODULE_SEEN)),,$(eval MODULE_SEEN += $1)$(ev
 # loads rclone.mk, where the explicit verb rule lives beside the install
 # rule. The global verbs (update, uninstall) load every module recorded as
 # applied (.state/modules/*), so each one's verb rules are visible too.
-APPLIED := $(notdir $(wildcard $(STATE_DIR)/modules/*))
+APPLIED_ALL := $(notdir $(wildcard $(STATE_DIR)/modules/*))
+# A stamp outlives the module it named (pkit-meta and datasette were
+# retired upstream): `make update` must skip it loudly, not die on a
+# -update target no makefile defines any more.
+APPLIED := $(foreach m,$(APPLIED_ALL),$(if $(wildcard $(MODULES_DIR)/$(m)/$(m).mk),$(m)))
+ORPHANS := $(filter-out $(APPLIED),$(APPLIED_ALL))
 GOALS := $(sort $(if $(MAKECMDGOALS),$(MAKECMDGOALS),help) $(if $(filter update uninstall,$(MAKECMDGOALS)),$(APPLIED)))
 GOALS := $(sort $(patsubst %-uninstall,%,$(patsubst %-update,%,$(GOALS))))
 $(foreach g,$(GOALS),$(call include-module,$(g)))
@@ -107,6 +112,10 @@ clean-state:
 # says so loudly instead of guessing.
 update: $(APPLIED:%=%-update)
 	@test -n "$(APPLIED)" || echo "update: nothing recorded in $(STATE_DIR)/modules/ — run a profile first, then re-run"
+	@if [ -n "$(ORPHANS)" ]; then
+	    echo "update: skipping removed modules still stamped: $(ORPHANS)"
+	    echo "        remove .state/modules/<name> (or make clean-state) to forget them"
+	fi
 
 # `make uninstall` is deliberately not a bulk verb: removal should name its
 # module. Point at the per-module verbs and list what this node recorded.
@@ -136,7 +145,7 @@ help:
 	echo "  vault        Apply vault modules (VAULT_MODULES, default ssh base git rclone)"
 	echo ""
 	echo "Submodule targets:"
-	echo "  emacs, git, dev, wireproxy, pkit-meta, ..."
+	echo "  emacs, git, dev, wireproxy, pkit-archive, ..."
 	echo ""
 	echo "Utility targets:"
 	echo "  help         Show this help"

@@ -6,7 +6,7 @@ $(foreach d,$(PKIT_ARCHIVE_MODULES),$(call include-module,$d))
 
 .PHONY: pkit-archive pkit-archive-uninstall
 pkit-archive: sys-pkgs $(PKIT_ARCHIVE_MODULES)
-	@"$(MODULES_DIR)/pkit/clone-dep" archive
+	"$(MODULES_DIR)/pkit-archive/install"
 	@$(mark-applied)
 
 pkit-archive-uninstall:

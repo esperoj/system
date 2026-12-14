@@ -5,9 +5,9 @@
 # Two groups, stated once:
 #   auto  — data-like repos, safe to commit, rebase and push without
 #           asking: the vault (through `vault sync`, so its permission
-#           clamping happens on the way), ~/projects/notes and the pkit
-#           data repos ~/.local/share/pkit/{archive,records}. Override
-#           with SYNC_AUTO_REPOS (HOME-relative, space-separated).
+#           clamping happens on the way), ~/projects/notes and the data
+#           repos ~/.local/share/pkit/{archive,records}. Override with
+#           SYNC_AUTO_REPOS (HOME-relative, space-separated).
 #   watch — every other git repo directly under ~/projects/ (pkit,
 #           system, ...): code, never auto-committed. From a terminal,
 #           sync shows each repo's status and asks what to do; from cron

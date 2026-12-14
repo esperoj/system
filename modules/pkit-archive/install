@@ -1,0 +1,13 @@
+#!/bin/sh
+# pkit-archive install - clone (or reuse) the archive data repository
+# and set its remotes. Private, so the module's makefile requires the
+# vault first: the clone rides the keys it provides.
+set -eu
+
+dir="$HOME/.local/share/pkit/archive"
+
+if [ ! -d "$dir" ]; then
+	git clone git@github.com:esperoj/archive.git "$dir"
+fi
+
+make -C "$dir" setup

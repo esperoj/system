@@ -8,6 +8,30 @@
 # CLOSED states: DONE, WONTFIX, DUPLICATE
 #+TYP_TODO: TODO(t) IN_PROGRESS(i) WAITING(w) | DONE(d) WONTFIX(x) DUPLICATE(u)
 
+* DONE Follow pkit's stateless meta: drop datasette and pkit-meta
+  Upstream removed SQLite from =pkit.meta= ("refactor remove sqlite
+  from pkit.meta"): =pkit meta= is now one stateless =fetch= that prints
+  Markdown + YAML frontmatter (or JSON) -- no database, no repo sync, no
+  migrations, no =meta gui=, and no datasette dependency.
+  The system follows:
+  - =modules/datasette= is deleted: there is no record database and no
+    =pkit meta gui= launcher to serve, so the module provisioned a
+    browser for nothing.
+  - =modules/pkit-meta= is deleted: its only job was cloning the private
+    =records= repo that the old JSON repo sync used. Stateless meta
+    reads and writes no such repo. The existing clone (with its old
+    JSON) is untouched on disk; =sync= still auto-commits it if present.
+  - =pkit/clone-dep= became =pkit-archive/install= (now the only caller),
+    keeping the vault-gated archive clone.
+  - =termux-base= / =desktop= no longer list datasette; the CI smoke
+    checks, module tests, README, and the =*.sqlite= ignore lines follow.
+  - =make update= now skips (and names) stamps whose module makefile is
+    gone, so the retired =pkit-meta= / =datasette= stamps on an existing
+    node do not break the daily pass; =make clean-state= still forgets
+    them wholesale. =pipx uninstall datasette= retires the old venv if
+    wanted. No data is deleted: the old =~/.local/share/pkit/records.db=
+    and records clone are user data, left where they are.
+  - Tags: :pkit: :modules: :cleanup: :datasette: :sqlite:
 * DONE Follow pkit's datasette decoupling: datasette its own module, pkit-gui gone
   Upstream turned =pkit meta gui= into a PATH launcher: pkit owns no
   datasette dependency any more, the gui extra and requirements-gui.txt
@@ -55,7 +79,9 @@
   space-free key, the pins record, no extra machinery left in pkit's
   install), the CI smoke checks carry datasette in the termux
   commissions, and the README tells the new story.
-* WAITING Drop the datasette alpha pin when datasette v1 ships
+  Superseded by the stateless-meta entry above: upstream then removed
+  =pkit meta gui= and datasette entirely, so the module is deleted.
+* WONTFIX Drop the datasette alpha pin when datasette v1 ships
   The datasette module pins =datasette==1.0a47= (with =pyyaml==6.0.4=,
   the wheel it builds) because 1.0 is still an alpha series and pip
   never picks a pre-release on its own. When datasette 1.0 final lands
@@ -67,6 +93,8 @@
   consider making the update verb a real =pipx upgrade= instead of a
   pins-keyed forced reinstall. Until then the pins move with the
   module, not upstream.
+  Superseded by the stateless-meta entry above: the module no longer
+  exists, so the pin is moot.
 * DONE Fix the Crow publish: the emulated arm64 build could not sudo
   Publish base on Crow died on linux/arm64 only. The Dockerfile ran the
   profile as user =esperoj= and let =install-sys-pkg= prefix apt with

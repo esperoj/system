@@ -1,11 +1,9 @@
 #!/bin/sh
 # pkit install - clone (or reuse) the project, then run its Makefile
 # install. The plain path stays what it always was: clone, install,
-# setup-remotes. Upstream owns no extras any more (the gui extra and
-# its lock are gone; `pkit meta gui` is a PATH launcher that runs
-# whichever datasette is on PATH), so there is nothing to forward: the
-# record GUI's other half is the datasette module's to install, in its
-# own venv, not an inject into pkit's.
+# setup-remotes. Upstream owns no extras: it is stdlib-only and
+# stateless (meta fetches Markdown, it keeps no database or GUI), so
+# there is nothing to forward.
 #
 # pkit's Makefile drives its install through pipx (PIPX ?= pipx), so a
 # pipx on PATH is this module's to guarantee before `make install` runs:
